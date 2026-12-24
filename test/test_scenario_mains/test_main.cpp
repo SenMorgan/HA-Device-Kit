@@ -74,6 +74,12 @@ const char* kState = "mains-minimal/state";
 const char* kRelayState = "mains-minimal/relay/state";
 const char* kRelaySet = "mains-minimal/relay/set";
 
+// The retained payload, or a marker when nothing is retained: an assertion fails, not the test binary.
+const char* retainedText(const World& w, const char* topic) {
+    const std::string* payload = w.broker.retained(topic);
+    return payload == nullptr ? "<not retained>" : payload->c_str();
+}
+
 int count(const World& w, const char* topic) { return static_cast<int>(w.broker.count(topic)); }
 
 }  // namespace
@@ -86,10 +92,12 @@ void test_boot_publishes_control_state_then_json_after_10_s() {
     Device d(w);
     d.run(9990);
     TEST_ASSERT_NOT_NULL(w.broker.retained(HA_TOPIC_DISCOVERY));
-    TEST_ASSERT_EQUAL_STRING("online", w.broker.retained(HA_TOPIC_AVAILABILITY)->c_str());
+    TEST_ASSERT_EQUAL_STRING("online", retainedText(w, HA_TOPIC_AVAILABILITY));
     TEST_ASSERT_EQUAL(1, count(w, kRelayState));
+    TEST_ASSERT_NOT_NULL(w.broker.last(kRelayState));
     TEST_ASSERT_EQUAL_STRING("OFF", w.broker.last(kRelayState)->payload.c_str());
     TEST_ASSERT_TRUE(w.broker.last(kRelayState)->retained);
+    TEST_ASSERT_EQUAL_STRING("OFF", retainedText(w, kRelayState));
     TEST_ASSERT_EQUAL(0, count(w, kState));       // not before Home Assistant has processed the discovery
     d.run(100);
     TEST_ASSERT_EQUAL(1, count(w, kState));
@@ -111,12 +119,28 @@ void test_valid_command_changes_relay_and_publishes_state() {
     w.broker.publishFrom(kRelaySet, "ON");
     d.run(50);
     TEST_ASSERT_TRUE(d.app->relay());
-    TEST_ASSERT_EQUAL_STRING("ON", w.broker.retained(kRelayState)->c_str());
+    TEST_ASSERT_EQUAL_STRING("ON", retainedText(w, kRelayState));
     w.broker.publishFrom(kRelaySet, "OFF");
     d.run(50);
     TEST_ASSERT_FALSE(d.app->relay());
-    TEST_ASSERT_EQUAL_STRING("OFF", w.broker.retained(kRelayState)->c_str());
+    TEST_ASSERT_EQUAL_STRING("OFF", retainedText(w, kRelayState));
     TEST_ASSERT_EQUAL(3, count(w, kRelayState));
+}
+
+// Review gap: the subscription is a wildcard, so the device also hears topics it does not handle.
+void test_command_on_another_topic_is_ignored() {
+    World w;
+    Device d(w);
+    d.run(100);
+    const int before = count(w, kRelayState);
+    w.broker.publishFrom("mains-minimal/other/set", "ON");
+    w.broker.publishFrom("mains-minimal/relay2/set", "ON");
+    d.run(100);
+    TEST_ASSERT_FALSE(d.app->relay());
+    TEST_ASSERT_EQUAL(before, count(w, kRelayState));             // and nothing is reported either
+    w.broker.publishFrom(kRelaySet, "ON");
+    d.run(50);
+    TEST_ASSERT_TRUE(d.app->relay());
 }
 
 void test_invalid_command_is_ignored_but_state_is_republished() {
@@ -168,10 +192,10 @@ void test_failed_json_publish_is_retried() {
     d.mqtt.failPublishes = 1;
     d.run(20);                                    // StatesDue: the publish fails, the connection is closed
     TEST_ASSERT_EQUAL(0, count(w, kState));
-    TEST_ASSERT_EQUAL_STRING("offline", w.broker.retained(HA_TOPIC_AVAILABILITY)->c_str());
+    TEST_ASSERT_EQUAL_STRING("offline", retainedText(w, HA_TOPIC_AVAILABILITY));
     d.run(5100);                                  // the reconnect pause
     TEST_ASSERT_EQUAL(0, count(w, kState));
-    TEST_ASSERT_EQUAL_STRING("online", w.broker.retained(HA_TOPIC_AVAILABILITY)->c_str());
+    TEST_ASSERT_EQUAL_STRING("online", retainedText(w, HA_TOPIC_AVAILABILITY));
     d.run(10100);                                 // discovery again, then the states
     TEST_ASSERT_EQUAL(1, count(w, kState));
     d.run(60000);
@@ -181,9 +205,9 @@ void test_failed_json_publish_is_retried() {
     w.broker.publishFrom(kRelaySet, "ON");
     d.run(100);
     TEST_ASSERT_TRUE(d.app->relay());
-    TEST_ASSERT_EQUAL_STRING("OFF", w.broker.retained(kRelayState)->c_str());
+    TEST_ASSERT_EQUAL_STRING("OFF", retainedText(w, kRelayState));
     d.run(6000);
-    TEST_ASSERT_EQUAL_STRING("ON", w.broker.retained(kRelayState)->c_str());
+    TEST_ASSERT_EQUAL_STRING("ON", retainedText(w, kRelayState));
     TEST_ASSERT_EQUAL(0, w.broker.violations);
 }
 
@@ -206,19 +230,19 @@ void test_reset_keeps_nothing_in_ram() {
     w.broker.publishFrom(kRelaySet, "ON");
     d->run(11000);
     TEST_ASSERT_TRUE(d->app->relay());
-    TEST_ASSERT_EQUAL_STRING("ON", w.broker.retained(kRelayState)->c_str());
+    TEST_ASSERT_EQUAL_STRING("ON", retainedText(w, kRelayState));
     w.broker.clearLog();
 
     const int session = d->mqtt.session();
     d.reset();                                    // the watchdog bites
     w.broker.disconnect(session, false);          // the broker notices: the will
-    TEST_ASSERT_EQUAL_STRING("offline", w.broker.retained(HA_TOPIC_AVAILABILITY)->c_str());
+    TEST_ASSERT_EQUAL_STRING("offline", retainedText(w, HA_TOPIC_AVAILABILITY));
 
     d.reset(new Device(w));
     d->run(10100);
     TEST_ASSERT_FALSE(d->app->relay());           // this example does not persist the relay
-    TEST_ASSERT_EQUAL_STRING("online", w.broker.retained(HA_TOPIC_AVAILABILITY)->c_str());
-    TEST_ASSERT_EQUAL_STRING("OFF", w.broker.retained(kRelayState)->c_str());
+    TEST_ASSERT_EQUAL_STRING("online", retainedText(w, HA_TOPIC_AVAILABILITY));
+    TEST_ASSERT_EQUAL_STRING("OFF", retainedText(w, kRelayState));
     TEST_ASSERT_EQUAL(1, count(w, HA_TOPIC_DISCOVERY));
     TEST_ASSERT_EQUAL(1, count(w, kState));
     TEST_ASSERT_TRUE(w.broker.last(kState)->payload.find("\"uptime\":10,") != std::string::npos);
@@ -235,6 +259,7 @@ int main(int, char**) {
     RUN_TEST(test_discovery_matches_golden);
     RUN_TEST(test_boot_publishes_control_state_then_json_after_10_s);
     RUN_TEST(test_valid_command_changes_relay_and_publishes_state);
+    RUN_TEST(test_command_on_another_topic_is_ignored);
     RUN_TEST(test_invalid_command_is_ignored_but_state_is_republished);
     RUN_TEST(test_json_is_published_on_change_and_every_5_min);
     RUN_TEST(test_failed_json_publish_is_retried);

@@ -439,7 +439,7 @@ void test_rtc_power_loss_scrambles() {
 }
 
 void test_golden_round_trip() {
-    const char* path = ".pio/hakit_golden_selftest.json";
+    const char* path = "test/test_fakes/golden_selftest.json";     // a tracked file: the folder always exists
     const char text[] = "{\"a\":\"\xC2\xB0\x43\"}";
     setEnv("HAKIT_UPDATE_GOLDEN", "1");
     TEST_ASSERT_TRUE(hakit::testing::matchesGolden(path, text, sizeof text - 1));
@@ -450,7 +450,7 @@ void test_golden_round_trip() {
     changed[2] = 'b';
     TEST_ASSERT_FALSE(hakit::testing::matchesGolden(path, changed, sizeof text - 1));
     TEST_ASSERT_FALSE(hakit::testing::matchesGolden(path, text, sizeof text - 2));      // shorter
-    TEST_ASSERT_FALSE(hakit::testing::matchesGolden(".pio/hakit_no_such_file.json", text, sizeof text - 1));
+    TEST_ASSERT_FALSE(hakit::testing::matchesGolden("test/test_fakes/no_such_file.json", text, sizeof text - 1));
 }
 
 int main(int, char**) {

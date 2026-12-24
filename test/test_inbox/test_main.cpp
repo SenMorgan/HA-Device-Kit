@@ -170,6 +170,20 @@ void test_inbox_chunks_when_full_and_mixed_with_push() {
     TEST_ASSERT_FALSE(inbox.pop(m));
 }
 
+// Review gap: a piece that claims another total length belongs to another message.
+void test_inbox_chunk_with_changed_total_drops_the_message() {
+    hakit::Inbox<> inbox;
+    const uint8_t* part = reinterpret_cast<const uint8_t*>("ab");
+    TEST_ASSERT_TRUE(inbox.pushChunk("d/x/set", part, 2, 0, 4));
+    TEST_ASSERT_FALSE(inbox.pushChunk("d/x/set", part, 2, 2, 6));
+    TEST_ASSERT_EQUAL_UINT32(1, inbox.dropped());
+    TEST_ASSERT_EQUAL(0, static_cast<int>(inbox.size()));
+    TEST_ASSERT_FALSE(inbox.pushChunk("d/x/set", part, 2, 4, 6));   // the rest of it: ignored, not counted again
+    TEST_ASSERT_EQUAL_UINT32(1, inbox.dropped());
+    TEST_ASSERT_TRUE(inbox.pushChunk("d/x/set", part, 2, 0, 2));    // a whole message afterwards is fine
+    TEST_ASSERT_EQUAL(1, static_cast<int>(inbox.size()));
+}
+
 int main(int, char**) {
     UNITY_BEGIN();
     RUN_TEST(test_inbox_fifo_and_nul_termination);
@@ -181,5 +195,6 @@ int main(int, char**) {
     RUN_TEST(test_inbox_out_of_order_chunk_drops_the_message);
     RUN_TEST(test_inbox_reset_partial_discards_half_message);
     RUN_TEST(test_inbox_chunks_when_full_and_mixed_with_push);
+    RUN_TEST(test_inbox_chunk_with_changed_total_drops_the_message);
     return UNITY_END();
 }
