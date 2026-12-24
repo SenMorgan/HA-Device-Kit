@@ -38,7 +38,12 @@ Minimum Home Assistant: 2026.12.2. Tested: 2026.12.2 and 2026.12.3.
    not discarded and can prefix the first streamed publish on the next connection; it heals after
    one more reconnect.
 4. **A received command never survives a disconnect.** The inbox is emptied when the connection is
-   lost, in `goOffline()` and before every announce.
+   lost, in `goOffline()` and before every announce. `poll` with `networkUp == false` drops a
+   connection that still counts as open, so a short WiFi loss costs one reconnect. **A command can
+   still arrive late:** an outage beyond the access point leaves the network "up", and TCP can
+   then deliver a command up to about the keep-alive time (15 s by default, about 30 s with
+   PubSubClient's ping timeout) after it was sent. A project that drives a motor or anything else
+   where timing matters must treat commands as possibly late.
 5. **Every non-idempotent `<slug>/+/set` topic belongs in `LinkConfig::clearOnConnect`** (rule
    5.2). The clearing publish can be refused by the broker's ACL without any error: the device's
    login needs write access to `<slug>/#`, including its own `/set` topics.

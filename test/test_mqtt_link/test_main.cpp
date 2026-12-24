@@ -765,6 +765,40 @@ void test_port_recognises_which_client_streams() {
     TEST_ASSERT_FALSE(hakit::detail::clientStreamsPublish(buffering));
 }
 
+// The network is gone while MQTT still counts as connected: a command already received must not
+// run now, 25 s later.
+void test_network_loss_drops_the_connection_and_the_queued_command() {
+    Rig r;
+    r.run(100);
+    r.broker.publishFrom("dev/cover/position/set", "OPEN");
+    r.mqtt.loop();                                 // the command reaches the inbox ...
+    r.networkUp = false;                           // ... and WiFi is lost before the next poll
+    r.clock.advance(25000);
+    TEST_ASSERT_EQUAL(LinkEvent::Disconnected, r.step());
+    TEST_ASSERT_FALSE(r.link.connected());
+    TEST_ASSERT_EQUAL(1, r.sock.stops);
+    r.run(30000);
+    TEST_ASSERT_EQUAL(1, r.count(LinkEvent::Disconnected));       // reported once
+    TEST_ASSERT_EQUAL(1, r.mqtt.connectAttempts);                 // no connect without a network
+    r.networkUp = true;
+    r.run(20);
+    TEST_ASSERT_TRUE(r.link.connected());
+    TEST_ASSERT_EQUAL(0, r.count(LinkEvent::Command));
+}
+
+// A brief loss costs one reconnect, after the normal pause.
+void test_brief_network_loss_reconnects_after_the_pause() {
+    Rig r;
+    r.run(100);
+    r.networkUp = false;
+    TEST_ASSERT_EQUAL(LinkEvent::Disconnected, r.step());
+    const uint32_t lost = r.clock.now();
+    r.networkUp = true;
+    r.run(6000);
+    TEST_ASSERT_EQUAL(2, r.mqtt.connectAttempts);
+    TEST_ASSERT_UINT32_WITHIN(20, 5000, r.mqtt.connectTimes[1] - lost);
+}
+
 int main(int, char**) {
     UNITY_BEGIN();
     RUN_TEST(test_connect_sequence_order);
@@ -804,5 +838,7 @@ int main(int, char**) {
     RUN_TEST(test_oversized_topic_on_3_3_2_keeps_the_connection);
     RUN_TEST(test_half_written_publish_still_closes);
     RUN_TEST(test_port_recognises_which_client_streams);
+    RUN_TEST(test_network_loss_drops_the_connection_and_the_queued_command);
+    RUN_TEST(test_brief_network_loss_reconnects_after_the_pause);
     return UNITY_END();
 }

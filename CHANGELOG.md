@@ -53,6 +53,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - A command received before the connection was lost, before `goOffline()` or before a new
   announce is dropped instead of being executed later.
+- `MqttLink::poll` drops the connection when `networkUp` is false.
 - `saveBlob` returns false instead of overwriting an intact blob of another magic: one storage
   holds one blob.
 - `PubSubClientPort` closes the socket after a failed publish or subscribe (the client leaves

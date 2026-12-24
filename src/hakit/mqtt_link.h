@@ -83,7 +83,8 @@ public:
 
     // Call once per loop(). Returns at most one event per call, in the order
     // Disconnected, Connected, Command, StatesDue.
-    // networkUp: WiFi has an address. mayBlock: false while an actuator moves or local controls
+    // networkUp: WiFi has an address; false drops the connection (Disconnected, the queued
+    // commands are discarded, then the usual reconnect pause). mayBlock: false while an actuator moves or local controls
     // must stay responsive; then no connect and no announce is started (rule 9.1).
     LinkEvent poll(uint32_t now, bool networkUp, bool mayBlock) {
         if (failPending_) {                        // a blocking attempt failed: its pause starts now
@@ -92,8 +93,9 @@ public:
         }
 
         if (state_ == State::Connected) {
-            port_.loop();
-            if (port_.state() != PortState::Connected) {
+            if (networkUp) port_.loop();
+            else port_.abort();                    // nothing received before the loss may run after it
+            if (!networkUp || port_.state() != PortState::Connected) {
                 state_ = State::Idle;
                 schedule_.reset();
                 inbox_.clear();                    // a command from before the loss is stale by the time we are back
