@@ -1,0 +1,113 @@
+# The class M payload of test/test_discovery/expected_m.json: every macro of the kit once.
+kit_contract: 1
+device_class: M
+slug: smart-blinds
+device_id: smart_blinds
+expire_after: 900
+device: {name: Smart Blinds, manufacturer: SenMorgan (DIY), model: D1 mini + A4988}
+migrated_object_ids: {}
+removed: [old_value]
+entities:
+  sensor.smart_blinds_rssi:
+    key: rssi
+    device_class: signal_strength
+    unit: dBm
+    state_class: measurement
+    category: diagnostic
+    enabled: false
+  sensor.smart_blinds_restart_reason:
+    key: restart_reason
+    device_class: enum
+    unit: null
+    state_class: null
+    category: diagnostic
+    enabled: true
+    friendly_name: Smart Blinds Restart reason
+  sensor.smart_blinds_uptime:
+    key: uptime
+    device_class: uptime
+    unit: null
+    state_class: null
+    category: diagnostic
+    enabled: true
+    friendly_name: Smart Blinds Uptime
+  sensor.smart_blinds_temperature:
+    key: temperature
+    device_class: temperature
+    unit: "°C"
+    state_class: measurement
+    category: null
+    enabled: true
+    friendly_name: Smart Blinds Temperature
+  sensor.smart_blinds_driver_status:
+    key: driver_status
+    device_class: enum
+    unit: null
+    state_class: null
+    category: diagnostic
+    enabled: true
+    friendly_name: Smart Blinds Driver status
+  binary_sensor.smart_blinds_window:
+    key: window
+    device_class: window
+    category: null
+    enabled: true
+    friendly_name: Smart Blinds Window
+state_samples:
+  - payload: '{"rssi":-61,"restart_reason":"power_on","uptime":86400,"temperature":22.4,"driver_status":"ok","window":"ON"}'
+    expect:
+      sensor.smart_blinds_restart_reason: power_on
+      sensor.smart_blinds_temperature: "22.4"
+      sensor.smart_blinds_driver_status: ok
+      binary_sensor.smart_blinds_window: "on"
+  - payload: '{"rssi":-70,"restart_reason":"watchdog","uptime":86460,"temperature":null,"driver_status":"stalled","window":"OFF"}'
+    expect:
+      sensor.smart_blinds_restart_reason: watchdog
+      sensor.smart_blinds_temperature: unknown
+      sensor.smart_blinds_driver_status: stalled
+      binary_sensor.smart_blinds_window: "off"
+controls:
+  switch.smart_blinds_child_lock:
+    key: child_lock
+    category: config
+    friendly_name: Smart Blinds Child lock
+    states: [{payload: "ON", expect: "on"}, {payload: "OFF", expect: "off"}]
+    commands:
+      - {service: switch.turn_on, data: {}, expect_payload: "ON"}
+      - {service: switch.turn_off, data: {}, expect_payload: "OFF"}
+  number.smart_blinds_speed:
+    key: speed
+    category: config
+    states: [{payload: "7", expect: "7"}]
+    commands:
+      - {service: number.set_value, data: {value: 3}, expect_payload: "3"}
+  button.smart_blinds_restart:
+    key: restart
+    category: config
+    device_class: restart
+    friendly_name: Smart Blinds Restart
+    commands:
+      - {service: button.press, data: {}, expect_payload: PRESS}
+  cover.smart_blinds_cover:
+    key: cover
+    device_class: blind
+    friendly_name: Smart Blinds
+    states:
+      - {topic: smart-blinds/cover/state, payload: opening, expect: opening}
+      - {topic: smart-blinds/cover/position, payload: "40", expect: opening}
+      - {topic: smart-blinds/cover/state, payload: stopped, expect: open}
+      - {topic: smart-blinds/cover/state, payload: closing, expect: closing}
+      - {topic: smart-blinds/cover/position, payload: "0", expect: closing}     # the position alone decides nothing
+      - {topic: smart-blinds/cover/state, payload: stopped, expect: closed}
+    commands:
+      - {service: cover.open_cover, data: {}, expect_payload: OPEN}
+      - {service: cover.stop_cover, data: {}, expect_payload: STOP}
+      - {service: cover.set_cover_position, data: {position: 30}, expect_payload: "30", expect_topic: smart-blinds/cover/position/set}
+events:
+  event.smart_blinds_button_up:
+    key: button_up
+    device_class: button
+    friendly_name: Smart Blinds Up button
+    samples:
+      - {payload: '{"event_type":"press"}', expect_event_type: press}
+      - {payload: '{"event_type":"long_press"}', expect_event_type: long_press}

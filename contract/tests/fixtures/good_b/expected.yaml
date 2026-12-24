@@ -1,0 +1,67 @@
+# The class B payload of test/test_discovery/expected_b.json, with two object ids kept from an old firmware.
+kit_contract: 1
+device_class: B
+slug: pool-thermometer
+device_id: pool_thermometer
+expire_after: 1860
+device: {name: Pool Thermometer, manufacturer: SenMorgan (DIY), model: ESP-12F + DS18B20}
+migrated_object_ids:
+  rssi: pool_monitor_rssi
+  water_temperature: pool_monitor_upper_water_temperature
+entities:
+  sensor.pool_monitor_rssi:
+    key: rssi
+    device_class: signal_strength
+    unit: dBm
+    state_class: measurement
+    category: diagnostic
+    enabled: false
+  sensor.pool_thermometer_restart_reason:
+    key: restart_reason
+    device_class: enum
+    category: diagnostic
+    enabled: true
+    friendly_name: Pool Thermometer Restart reason
+  sensor.pool_thermometer_awake_ms:
+    key: awake_ms
+    device_class: duration
+    unit: ms
+    state_class: measurement
+    category: diagnostic
+    enabled: true
+    friendly_name: Pool Thermometer Awake time
+  sensor.pool_monitor_upper_water_temperature:
+    key: water_temperature
+    device_class: temperature
+    unit: "°C"
+    state_class: measurement
+    category: null
+    enabled: true
+    friendly_name: Pool Thermometer Temperature
+state_samples:
+  - payload: '{"rssi":-61,"restart_reason":"deep_sleep","awake_ms":812,"water_temperature":24.6}'
+    expect:
+      sensor.pool_thermometer_restart_reason: deep_sleep
+      sensor.pool_thermometer_awake_ms: "812"
+      sensor.pool_monitor_upper_water_temperature: "24.6"
+controls:
+  switch.pool_thermometer_light:
+    key: light
+    friendly_name: Pool Thermometer Light
+    states: [{payload: "ON", expect: "on"}, {payload: "OFF", expect: "off"}]
+    commands:
+      - {service: switch.turn_on, data: {}, expect_payload: "ON"}
+  number.pool_thermometer_interval:
+    key: interval
+    category: config
+    friendly_name: Pool Thermometer Interval
+    states: [{payload: "15", expect: "15"}]
+    commands:
+      - {service: number.set_value, data: {value: 30}, expect_payload: "30"}
+  text.pool_thermometer_label:
+    key: label
+    category: config
+    friendly_name: Pool Thermometer Label
+    states: [{payload: "south end", expect: "south end"}]
+    commands:
+      - {service: text.set_value, data: {value: north end}, expect_payload: "north end"}

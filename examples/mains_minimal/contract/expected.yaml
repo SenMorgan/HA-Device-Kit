@@ -1,0 +1,59 @@
+# What Home Assistant must make of discovery.json (the payload the example firmware sends).
+# Schema: docs/INTERFACES.md, "expected.yaml".
+kit_contract: 1
+device_class: M
+slug: mains-minimal
+device_id: mains_minimal
+expire_after: 900
+device: {name: Mains Minimal, manufacturer: ha-device-kit, model: Example board}
+migrated_object_ids: {}
+entities:
+  sensor.mains_minimal_rssi:
+    key: rssi
+    device_class: signal_strength
+    unit: dBm
+    state_class: measurement
+    category: diagnostic
+    enabled: false
+  sensor.mains_minimal_restart_reason:
+    key: restart_reason
+    device_class: enum
+    unit: null
+    state_class: null
+    category: diagnostic
+    enabled: true
+    friendly_name: Mains Minimal Restart reason
+  sensor.mains_minimal_uptime:
+    key: uptime
+    device_class: uptime
+    unit: null
+    state_class: null
+    category: diagnostic
+    enabled: true
+    friendly_name: Mains Minimal Uptime
+  sensor.mains_minimal_temperature:
+    key: temperature
+    device_class: temperature
+    unit: "°C"
+    state_class: measurement
+    category: null
+    enabled: true
+    friendly_name: Mains Minimal Temperature
+state_samples:
+  - payload: '{"rssi":-61,"restart_reason":"power_on","uptime":86400,"temperature":22.4}'
+    expect:
+      sensor.mains_minimal_restart_reason: power_on
+      sensor.mains_minimal_temperature: "22.4"
+  - payload: '{"rssi":-61,"restart_reason":"power_on","uptime":86460,"temperature":null}'
+    expect:
+      sensor.mains_minimal_restart_reason: power_on
+      sensor.mains_minimal_temperature: unknown
+controls:
+  switch.mains_minimal_relay:
+    key: relay
+    category: null
+    friendly_name: Mains Minimal Relay
+    states: [{payload: "ON", expect: "on"}, {payload: "OFF", expect: "off"}]
+    commands:
+      - {service: switch.turn_on, data: {}, expect_payload: "ON"}
+      - {service: switch.turn_off, data: {}, expect_payload: "OFF"}

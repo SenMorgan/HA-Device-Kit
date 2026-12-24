@@ -11,6 +11,7 @@
 #include <hakit/testing/fake_broker.h>
 #include <hakit/testing/fake_clock.h>
 #include <hakit/testing/fake_pubsubclient.h>
+#include <hakit/testing/golden.h>
 
 #include "app.h"
 
@@ -215,8 +216,15 @@ void test_reset_keeps_nothing_in_ram() {
     TEST_ASSERT_TRUE(w.broker.last(kState)->payload.find("\"uptime\":10,") != std::string::npos);
 }
 
+// The contract tests feed this file to Home Assistant, so it must be what the firmware sends.
+void test_discovery_matches_golden() {
+    TEST_ASSERT_TRUE(hakit::testing::matchesGolden("examples/mains_minimal/contract/discovery.json", kDiscoveryPayload,
+                                                   sizeof(kDiscoveryPayload) - 1));
+}
+
 int main(int, char**) {
     UNITY_BEGIN();
+    RUN_TEST(test_discovery_matches_golden);
     RUN_TEST(test_boot_publishes_control_state_then_json_after_10_s);
     RUN_TEST(test_valid_command_changes_relay_and_publishes_state);
     RUN_TEST(test_invalid_command_is_ignored_but_state_is_republished);

@@ -12,13 +12,66 @@ from __future__ import annotations
 
 from collections.abc import AsyncGenerator, Awaitable, Callable
 import json
+from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 import pytest
 
+from .contract import ContractError, DeviceContract, find_contract_folders
+
 if TYPE_CHECKING:
     from homeassistant.core import HomeAssistant
     from homeassistant.helpers import device_registry as dr
+
+
+# Warnings raised inside Home Assistant core and its dependencies, not by a device contract.
+_FOREIGN_WARNINGS = (
+    "ignore:Inheritance class HomeAssistantApplication:DeprecationWarning",
+    "ignore:.asyncio.iscoroutinefunction. is deprecated:DeprecationWarning",
+    "ignore:It is recommended to use web.AppKey",
+)
+
+
+@pytest.hookimpl(tryfirst=True)
+def pytest_configure(config: pytest.Config) -> None:
+    """Make a contract folder work without settings of its own.
+
+    The fixtures of pytest-homeassistant are coroutines, so pytest-asyncio must run in "auto"
+    mode; this sets it unless the command line chose a mode. A pytest.ini is still welcome
+    (it marks the root of the contract tests) but no longer has to repeat these lines.
+    """
+    if config.getoption("asyncio_mode", None) is None:
+        config.option.asyncio_mode = "auto"
+    for line in _FOREIGN_WARNINGS:
+        config.addinivalue_line("filterwarnings", line)
+
+
+def pytest_generate_tests(metafunc: pytest.Metafunc) -> None:
+    """Run every test that uses a contract once per contract folder next to the test file.
+
+    The folder of the test file is a contract if it holds expected.yaml; so is each of its
+    direct subfolders that does (variants such as contract/no_inputs/).
+    """
+    if "contract_folder" not in metafunc.fixturenames:
+        return
+    start = Path(metafunc.module.__file__).parent
+    folders = find_contract_folders(start)
+    if folders:
+        ids = ["contract" if folder == start else folder.name for folder in folders]
+        metafunc.parametrize("contract_folder", folders, ids=ids)
+    else:
+        metafunc.parametrize("contract_folder", [None], ids=["no-contract"])
+
+
+@pytest.fixture
+def contract(contract_folder: Path | None, request: pytest.FixtureRequest) -> DeviceContract:
+    """The contract of the folder under test (see pytest_generate_tests)."""
+    if contract_folder is None:
+        pytest.fail(f"no expected.yaml in {request.path.parent} or its subfolders", pytrace=False)
+    try:
+        return DeviceContract.load(contract_folder)
+    except ContractError as error:
+        pytest.fail(str(error), pytrace=False)
 
 
 class HaDevice:
@@ -31,17 +84,21 @@ class HaDevice:
         mqtt_client_mock: Any,
         topic: str,
         payload: str,
+        contract: DeviceContract | None = None,
     ) -> None:
         self.hass = hass
         self.topic = topic
         self.payload = payload
+        self.contract = contract
         self._freezer = freezer
         self._mqtt_client_mock = mqtt_client_mock
 
     @property
     def device_identifier(self) -> str:
         """The first identifier in the ``dev`` block of the current payload."""
-        ids = json.loads(self.payload)["dev"]["ids"]
+        config = json.loads(self.payload)
+        device = config.get("dev") or config.get("device") or {}
+        ids = device.get("ids") or device.get("identifiers")
         return ids if isinstance(ids, str) else ids[0]
 
     async def discover(self, payload: str | None = None, replay: bool = False) -> None:
@@ -84,6 +141,28 @@ class HaDevice:
         Delivered without the retain flag, like every live publish (see discover).
         """
         await self.publish(self.topic, "")
+
+    async def call(self, service: str, entity_id: str, **data: Any) -> None:
+        """Call a service ("switch.turn_on") on one entity and wait until it is done."""
+        domain, name = service.split(".", 1)
+        await self.hass.services.async_call(domain, name, {"entity_id": entity_id, **data}, blocking=True)
+        await self.hass.async_block_till_done()
+
+    def published(self, topic: str) -> list[tuple[str, int, bool]]:
+        """(payload, qos, retain) of every message Home Assistant sent to the topic, in order."""
+        out = []
+        for call in self._mqtt_client_mock.publish.call_args_list:
+            sent_topic, payload, qos, retain = call.args[:4]
+            if sent_topic == topic:
+                if isinstance(payload, (bytes, bytearray)):
+                    payload = payload.decode("utf-8")
+                out.append(("" if payload is None else str(payload), qos, retain))
+        return out
+
+    def registry_entry(self, entity_id: str) -> Any:
+        from homeassistant.helpers import entity_registry as er  # noqa: PLC0415
+
+        return er.async_get(self.hass).async_get(entity_id)
 
     def state(self, entity_id: str) -> str | None:
         """Return the state string, or None when the entity has no state object."""
@@ -145,12 +224,13 @@ async def ha_device_factory(
     """
     started = False
 
-    async def factory(topic: str, payload: str, discover: bool = True) -> HaDevice:
+    async def factory(topic: str, payload: str, discover: bool = True,
+                      contract: DeviceContract | None = None) -> HaDevice:
         nonlocal started
         if not started:
             await mqtt_mock_entry()
             started = True
-        device = HaDevice(hass, freezer, mqtt_client_mock, topic, payload)
+        device = HaDevice(hass, freezer, mqtt_client_mock, topic, payload, contract)
         if discover:
             await device.discover()
         return device
@@ -170,3 +250,9 @@ async def ha_device_factory(
             mqtt_client_mock, None, Mock(fileno=Mock(return_value=-1))
         )
         await hass.async_block_till_done()
+
+
+@pytest.fixture
+async def ha_device(ha_device_factory: HaDeviceFactory, contract: DeviceContract) -> HaDevice:
+    """The device of the contract folder, with Home Assistant running and nothing announced yet."""
+    return await ha_device_factory(contract.discovery_topic, contract.payload, discover=False, contract=contract)

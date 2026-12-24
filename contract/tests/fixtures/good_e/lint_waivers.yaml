@@ -1,0 +1,8 @@
+# Every waiver must match a finding, or the lint fails: a waiver that is no longer needed is removed.
+waivers:
+  - rule: "8.1"
+    contains: rssi
+    reason: The panel is wired; it has no Wi-Fi signal to report.
+  - rule: "8.1"
+    contains: restart_reason
+    reason: Not an ESP; the vendor firmware exposes no restart reason.

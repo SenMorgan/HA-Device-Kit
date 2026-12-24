@@ -1,0 +1,43 @@
+# A class E device that is not an ESP and writes its discovery by hand, with long option names:
+# no JSON state document, sensors on their own topics, three different expiry settings.
+kit_contract: 1
+device_class: E
+slug: front-doorbell
+device_id: front_doorbell
+device: {name: Front Doorbell, manufacturer: Example, model: Linux panel}
+entities:
+  binary_sensor.front_doorbell_line:
+    key: line
+    device_class: connectivity
+    enabled: true
+    expire_after: 90
+    friendly_name: Front Doorbell Line
+  sensor.front_doorbell_firmware:
+    key: firmware
+    category: diagnostic
+    enabled: true
+    expire_after: 604800
+    friendly_name: Front Doorbell Firmware
+  sensor.front_doorbell_last_caller:
+    key: last_caller
+    enabled: true
+    expire_after: none
+    friendly_name: Front Doorbell Last caller
+state_samples:
+  - {topic: front-doorbell/line/state, payload: "ON", expect: {binary_sensor.front_doorbell_line: "on"}}
+  - {topic: front-doorbell/firmware/state, payload: "2.0.0", expect: {sensor.front_doorbell_firmware: "2.0.0"}}
+  - {topic: front-doorbell/last_caller/state, payload: "flat 3", expect: {sensor.front_doorbell_last_caller: "flat 3"}}
+controls:
+  switch.front_doorbell_mute:
+    key: mute
+    friendly_name: Front Doorbell Mute
+    states: [{payload: "ON", expect: "on"}]
+    commands:
+      - {service: switch.turn_on, data: {}, expect_payload: "ON"}
+events:
+  event.front_doorbell_ring:
+    key: ring
+    device_class: doorbell
+    friendly_name: Front Doorbell Ring
+    samples:
+      - {payload: '{"event_type":"press"}', expect_event_type: press}
