@@ -29,14 +29,22 @@ with it: the rest is prose.
 A value that is meant to be public (the default of a setup access point, say) is waived by a line in
 the tracked file .check-secrets-allow of the repository root:
 
-    include/secrets.h.example AP_PASSWORD  # public default of the setup portal
+    include/secrets.h.example AP_PASSWORD 0123456789ab  # public default of the setup portal
 
-One file, one setting, and a reason. It cannot waive a file that must not be tracked, --auth, or a
-setting for MQTT, OTA or WIFI. Waived findings are printed; an entry that waives nothing is a finding.
+One file, one setting, the digest of the value (the first 12 hex digits of its SHA-256; an entry
+without one is a finding that prints it) and a reason: another value of the same setting is a
+finding again. It cannot waive a file that must not be tracked, --auth, or a setting for MQTT, OTA,
+WIFI, a broker or Home Assistant (HA_). Waived findings are printed; an entry that waives nothing is
+a finding.
+
+This is a net, not a proof. It does not see a setting with another name (WIFI_KEY, API_SECRET), a value
+reached through a second macro, or a value put together at run time; and whoever commits a value can
+commit its waiver, so a change of the waiver file deserves a look in every review.
 """
 
 from __future__ import annotations
 
+import hashlib
 from pathlib import Path
 import re
 import subprocess
@@ -48,14 +56,16 @@ CONFIG_SUFFIXES = (".ini", ".example", ".yaml", ".yml", ".cfg", ".conf", ".env")
 SOURCE_SUFFIXES = (".h", ".hpp", ".c", ".cc", ".cpp", ".ino")
 
 ALLOW_FILE = ".check-secrets-allow"
-_NEVER_WAIVED = re.compile(r"--auth|MQTT|OTA|WIFI", re.IGNORECASE)
-_ALLOW_LINE = re.compile(r"^(\S.*?)\s+([A-Za-z0-9_-]+)\s+#\s*(\S.*)$")
+_NEVER_WAIVED = re.compile(r"(?i:--auth|MQTT|WIFI|BROKER|(?<![A-Za-z])(?:OTA|HA_))|[a-z]Ota(?![a-z])")
+_ALLOW_LINE = re.compile(r"^(\S.*?)\s+([A-Za-z0-9_-]*[A-Za-z_-][A-Za-z0-9_-]*?)(?:\s+([0-9a-f]{12}))?\s+#\s*(\S.*)$")
 
 _NAME = r"[A-Za-z0-9_]*(?:PASSWORD|SSID|TOKEN|(?<![A-Za-z])PASS(?![A-Za-z]))[A-Za-z0-9_]*"
 _BUILD_FLAG = re.compile(rf"-D\s*({_NAME})=(\S*)", re.IGNORECASE)
-_DEFINE = re.compile(rf"^\s*(?://\s*)?#\s*define\s+({_NAME})\s+(\".*)$", re.IGNORECASE)
+_DEFINE = re.compile(rf"^\s*(?://\s*)?#\s*define\s+({_NAME})\s+((?:\(\s*)*\".*)$", re.IGNORECASE)
+_DEFINE_CONTINUED = re.compile(rf"^\s*(?://\s*)?#\s*define\s+{_NAME}[\s(]*\\\s*$", re.IGNORECASE)
 _OPTION = re.compile(rf"^\s*(?:-\s+)?({_NAME})\s*[=:]\s*(.*)$", re.IGNORECASE)
-_ASSIGNMENT = re.compile(rf"\b({_NAME})\s*(?:\[[^\]]*\])?\s*=\s*(\"(?:[^\"\\]|\\.)*\")", re.IGNORECASE)
+_STRING = r"\"(?:[^\"\\]|\\.)*\""
+_ASSIGNMENT = re.compile(rf"\b({_NAME})\s*(?:\[[^\]]*\])?\s*(?:=[\s({{]*|\{{\s*)({_STRING}(?:\s*{_STRING})*)", re.IGNORECASE)
 _COMMENT_MARK = re.compile(r"^\s*[#;]+\s*")
 _ONE_VALUE = re.compile(r"\"[^\"]*\"|'[^']*'|\S*")
 _AUTH_EQUALS = re.compile(r"--auth[=](\S*)")
@@ -79,13 +89,24 @@ def is_placeholder(value: str) -> bool:
     return value.strip("().,;:`[]") in ("", "***")
 
 
-def scan_text(name: str, text: str) -> list[tuple[int, str]]:
-    """(line number, setting name) of every literal credential in one file."""
-    found: list[tuple[int, str]] = []
+def digest(value: str) -> str:
+    """What binds a waiver to a value: of the text between the outer quotes, without a trailing comment."""
+    value = re.sub(r"\s+(?://|/\*|[#;])[^\"']*$", "", value.strip())
+    value = value.strip("(){}; \t")
+    if value[:1] in ("\"", "'", "\\"):
+        value = value.strip("\\\"'")
+    return hashlib.sha256(value.encode("utf-8")).hexdigest()[:12]
+
+
+def scan_text(name: str, text: str) -> list[tuple[int, str, str]]:
+    """(line number, setting name, digest of the value) of every literal credential in one file."""
+    found: list[tuple[int, str, str]] = []
     config = name.lower().endswith(CONFIG_SUFFIXES)
     source = name.lower().endswith(SOURCE_SUFFIXES)
     lines = text.splitlines()
     for number, line in enumerate(lines, start=1):
+        if _DEFINE_CONTINUED.match(line) and number < len(lines):
+            line = line.rstrip()[:-1] + lines[number].lstrip()
         commented = config and line.lstrip().startswith(("#", ";"))
         if commented and not _DEFINE.match(line):
             line = _COMMENT_MARK.sub("", line)
@@ -107,7 +128,7 @@ def scan_text(name: str, text: str) -> list[tuple[int, str]]:
                 hits.append((option.group(1), option.group(2)))
         for setting, value in hits:
             if not is_placeholder(value):
-                found.append((number, setting))
+                found.append((number, setting, digest(value)))
     return found
 
 
@@ -118,9 +139,9 @@ def tracked_files(root: Path) -> list[str]:
     return [name for name in result.stdout.decode("utf-8", errors="replace").split("\0") if name]
 
 
-def read_waivers(root: Path, names: list[str]) -> tuple[dict[tuple[str, str], str], list[str]]:
-    """({(file, setting): reason}, findings about the waiver file itself)."""
-    waivers: dict[tuple[str, str], str] = {}
+def read_waivers(root: Path, names: list[str]) -> tuple[dict[tuple[str, str, str], str], list[str]]:
+    """({(file, setting, digest or ""): reason}, findings about the waiver file itself)."""
+    waivers: dict[tuple[str, str, str], str] = {}
     findings: list[str] = []
     if ALLOW_FILE not in names:
         return waivers, findings
@@ -129,18 +150,18 @@ def read_waivers(root: Path, names: list[str]) -> tuple[dict[tuple[str, str], st
             continue
         entry = _ALLOW_LINE.match(line)
         if not entry:
-            findings.append(f"{ALLOW_FILE}:{number}: expected 'file SETTING  # reason'")
+            findings.append(f"{ALLOW_FILE}:{number}: expected 'file SETTING digest  # reason'")
         elif _NEVER_WAIVED.search(entry.group(2)):
             findings.append(f"{ALLOW_FILE}:{number}: {entry.group(2)} cannot be waived")
         else:
-            waivers[(entry.group(1), entry.group(2))] = entry.group(3).strip()
+            waivers[(entry.group(1), entry.group(2), entry.group(3) or "")] = entry.group(4).strip()
     return waivers, findings
 
 
 def check(root: Path, waived: list[str] | None = None) -> list[str]:
     names = tracked_files(root)
     waivers, findings = read_waivers(root, names)
-    used: set[tuple[str, str]] = set()
+    used: set[tuple[str, str, str]] = set()
     for name in names:
         parts = Path(name).parts
         if parts[-1] in FORBIDDEN_NAMES or any(folder in parts[:-1] for folder in FORBIDDEN_FOLDERS):
@@ -153,15 +174,20 @@ def check(root: Path, waived: list[str] | None = None) -> list[str]:
             continue
         if b"\0" in data[:8192]:
             continue
-        for line, setting in scan_text(name, data.decode("utf-8", errors="replace")):
-            if (name, setting) in waivers:
-                used.add((name, setting))
+        for line, setting, value_digest in scan_text(name, data.decode("utf-8", errors="replace")):
+            entry = (name, setting, value_digest)
+            if entry in waivers:
+                used.add(entry)
                 if waived is not None:
-                    waived.append(f"{name}:{line}: {setting} waived: {waivers[(name, setting)]}")
+                    waived.append(f"{name}:{line}: {setting} waived: {waivers[entry]}")
                 continue
-            findings.append(f"{name}:{line}: a literal value for {setting}")
-    for name, setting in waivers:
-        if (name, setting) not in used:
+            hint = ""
+            if (name, setting, "") in waivers:
+                used.add((name, setting, ""))
+                hint = f" (its entry in {ALLOW_FILE} lacks the digest of the public value: {value_digest})"
+            findings.append(f"{name}:{line}: a literal value for {setting}{hint}")
+    for name, setting, value_digest in waivers:
+        if (name, setting, value_digest) not in used:
             findings.append(f"{ALLOW_FILE}: the entry for {setting} in {name} waives nothing, remove it")
     return findings
 

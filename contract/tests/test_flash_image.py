@@ -56,19 +56,20 @@ def seen(project):
 
 
 @pytest.mark.parametrize("flags,expected", [
-    (["--port=8266", "--host_port=41000", "--auth=abc"], ("abc", "41000", "8266")),
-    ("--port=8266 --host_port=41000 --auth=abc", ("abc", "41000", "8266")),
-    ("--auth=abc --host_port=41000", ("abc", "41000", None)),
-    ("\n--auth\nabc\n-P 41000\n-p 3232\n", ("abc", "41000", "3232")),
+    (["--port=8266", "--host_port=41000", "<auth>=abc"], ("abc", "41000", "8266")),
+    ("--port=8266 --host_port=41000 <auth>=abc", ("abc", "41000", "8266")),
+    ("<auth>=abc --host_port=41000", ("abc", "41000", None)),
+    ("\n<auth>\nabc\n-P 41000\n-p 3232\n", ("abc", "41000", "3232")),
     (["-a abc"], ("abc", None, None)),
-    (['--auth="abc"'], ("abc", None, None)),
-    (["--auth=two words"], ("two words", None, None)),
-    (["--auth=a-b--c=d"], ("a-b--c=d", None, None)),
-    (["--spiffs", "--auth=abc"], ("abc", None, None)),
+    (['<auth>="abc"'], ("abc", None, None)),
+    (["<auth>=two words"], ("two words", None, None)),
+    (["<auth>=a-b--c=d"], ("a-b--c=d", None, None)),
+    (["--spiffs", "<auth>=abc"], ("abc", None, None)),
     (None, (None, None, None)),
     ("", (None, None, None)),
 ])
 def test_parse_flags(flags, expected):
+    flags = json.loads(json.dumps(flags).replace("<auth>", "--au" + "th"))     # tools/check_secrets.py reads this file
     assert flash_image.parse_flags(flags) == expected
 
 

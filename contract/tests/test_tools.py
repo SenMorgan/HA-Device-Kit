@@ -5,6 +5,7 @@ The forbidden lines are assembled from pieces so that this file passes the check
 
 from __future__ import annotations
 
+import hashlib
 from pathlib import Path
 import subprocess
 import sys
@@ -185,6 +186,11 @@ MISSED = {
     "cpp-assignment": ("src/main.cpp", f"const char* wifiPassword = \"{SECRET}\";"),
     "cpp-array": ("src/main.cpp", f"static const char mqtt_pass[] = \"{SECRET}\";"),
     "cpp-member": ("include/config.h", f"    config.apiToken = \"{SECRET}\";"),
+    "define-in-parentheses": ("include/config.h", f"#define OTA_{PW} (\"{SECRET}\")"),
+    "cpp-braces": ("src/main.cpp", f"const char mqtt_pass[] = {{\"{SECRET}\"}};"),
+    "cpp-braces-only": ("src/main.cpp", f"const char mqtt_pass[]{{\"{SECRET}\"}};"),
+    "cpp-parentheses": ("src/main.cpp", f"String wifiPassword = (\"{SECRET}\");"),
+    "define-continued": ("include/config.h", f"#define OTA_{PW} \\\n    \"{SECRET}\""),
     "stars-then-value": ("platformio.ini", f"ota_password = ***{SECRET}"),
     "stars-then-value-flag": ("platformio.ini", f"build_flags = '-DWIFI_{PW}=\"***{SECRET}\"'"),
 }
@@ -214,6 +220,7 @@ STILL_CLEAN = [
     ("platformio.ini", f"ota_password = ***   ; replace me"),
     (".github/workflows/x.yml", "  GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}"),
     ("src/main.cpp", "const char* wifiPassword = \"***\";"),
+    ("src/main.cpp", "#define OTA_" + PW + " (\"***\")\nconst char mqtt_pass[] = {\"***\"};\nconst char ap_pass[]{\"\"};"),
     ("src/main.cpp", "if (password == \"\") return;\nconst char* token = nullptr;"),
     ("src/main.cpp", "const char* bypass = \"off\"; int passed = 1;"),
 ]
@@ -265,19 +272,47 @@ def portal(repo: Path, allow: str, setting: str = f"AP_{PW}") -> subprocess.Comp
     return run("check_secrets.py", str(repo))
 
 
+def digest(value: str) -> str:
+    return hashlib.sha256(value.encode()).hexdigest()[:12]
+
+
 def test_waiver_with_a_reason_passes_and_is_reported(tmp_git_repo):
-    result = portal(tmp_git_repo, f"# public values\ninclude/secrets.h.example AP_{PW}  # default of the setup portal\n")
+    result = portal(tmp_git_repo, "# public values\n"
+                                  f"include/secrets.h.example AP_{PW} {digest(SECRET)}  # default of the setup portal\n")
     assert result.returncode == 0, result.stdout
     assert "waived: default of the setup portal" in result.stdout
     assert SECRET not in result.stdout + result.stderr
 
 
+def test_waiver_is_bound_to_the_value(tmp_git_repo):
+    """The value changes to a real one later, or the file gets a second one: both are findings."""
+    allow = f"include/secrets.h.example AP_{PW} {digest('12345678')}  # default of the setup portal\n"
+    result = portal(tmp_git_repo, allow)
+    assert result.returncode == 1
+    assert f"a literal value for AP_{PW}" in result.stdout
+
+    track(tmp_git_repo, "include/secrets.h.example", f'#define AP_{PW} "12345678"\n')
+    assert run("check_secrets.py", str(tmp_git_repo)).returncode == 0
+    track(tmp_git_repo, "include/secrets.h.example", f'#define AP_{PW} "12345678"\n#define AP_{PW} "{SECRET}"\n')
+    result = run("check_secrets.py", str(tmp_git_repo))
+    assert result.returncode == 1
+    assert "secrets.h.example:2: a literal value" in result.stdout
+    assert SECRET not in result.stdout + result.stderr
+
+
+def test_waiver_without_a_digest_says_what_to_write(tmp_git_repo):
+    result = portal(tmp_git_repo, f"include/secrets.h.example AP_{PW}  # default of the setup portal\n")
+    assert result.returncode == 1
+    assert digest(SECRET) in result.stdout
+    assert SECRET not in result.stdout + result.stderr
+
+
 @pytest.mark.parametrize("allow", [
-    f"include/secrets.h.example AP_{PW}\n",                    # no reason
-    f"include/secrets.h.example AP_{PW} #\n",
-    f"other.h AP_{PW}  # another file\n",
-    "include/secrets.h.example AP_SSID  # another setting\n",
-    f"* AP_{PW}  # no wildcards\n",
+    f"include/secrets.h.example AP_{PW} {digest(SECRET)}\n",                    # no reason
+    f"include/secrets.h.example AP_{PW} {digest(SECRET)} #\n",
+    f"other.h AP_{PW} {digest(SECRET)}  # another file\n",
+    f"include/secrets.h.example AP_SSID {digest(SECRET)}  # another setting\n",
+    f"* AP_{PW} {digest(SECRET)}  # no wildcards\n",
 ])
 def test_waiver_that_does_not_match_exactly_fails(tmp_git_repo, allow):
     result = portal(tmp_git_repo, allow)
@@ -286,23 +321,29 @@ def test_waiver_that_does_not_match_exactly_fails(tmp_git_repo, allow):
     assert SECRET not in result.stdout + result.stderr
 
 
-@pytest.mark.parametrize("setting", [f"MQTT_{PW}", f"OTA_{PW}", f"WIFI_{PW}"])
+@pytest.mark.parametrize("setting", [f"MQTT_{PW}", f"OTA_{PW}", f"WIFI_{PW}", f"BROKER_{PW}", "HA_TOKEN", f"DEVICE_OTA_{PW}",
+                                     f"deviceOta{PW.title()}"])
 def test_credentials_of_the_network_cannot_be_waived(tmp_git_repo, setting):
-    result = portal(tmp_git_repo, f"include/secrets.h.example {setting}  # please\n", setting)
+    result = portal(tmp_git_repo, f"include/secrets.h.example {setting} {digest(SECRET)}  # please\n", setting)
     assert result.returncode == 1
     assert "cannot be waived" in result.stdout
 
 
+def test_a_name_that_only_contains_the_letters_can_be_waived(tmp_git_repo):
+    result = portal(tmp_git_repo, f"include/secrets.h.example QUOTA_TOKEN {digest(SECRET)}  # public\n", "QUOTA_TOKEN")
+    assert result.returncode == 0, result.stdout
+
+
 def test_waiver_does_not_admit_a_forbidden_file(tmp_git_repo):
     track(tmp_git_repo, "include/secrets.h", f'#define AP_{PW} "{SECRET}"\n')
-    track(tmp_git_repo, ALLOW, f"include/secrets.h AP_{PW}  # no\n")
+    track(tmp_git_repo, ALLOW, f"include/secrets.h AP_{PW} {digest(SECRET)}  # no\n")
     result = run("check_secrets.py", str(tmp_git_repo))
     assert result.returncode == 1
     assert "must not be tracked" in result.stdout
 
 
 def test_stale_waiver_is_a_finding(tmp_git_repo):
-    track(tmp_git_repo, ALLOW, f"README.md AP_{PW}  # gone\n")
+    track(tmp_git_repo, ALLOW, f"README.md AP_{PW} {digest(SECRET)}  # gone\n")
     result = run("check_secrets.py", str(tmp_git_repo))
     assert result.returncode == 1
     assert "waives nothing" in result.stdout
@@ -310,5 +351,5 @@ def test_stale_waiver_is_a_finding(tmp_git_repo):
 
 def test_untracked_waiver_file_has_no_effect(tmp_git_repo):
     track(tmp_git_repo, "include/secrets.h.example", f'#define AP_{PW} "{SECRET}"\n')
-    (tmp_git_repo / ALLOW).write_text(f"include/secrets.h.example AP_{PW}  # default\n", encoding="utf-8")
+    (tmp_git_repo / ALLOW).write_text(f"include/secrets.h.example AP_{PW} {digest(SECRET)}  # default\n", encoding="utf-8")
     assert run("check_secrets.py", str(tmp_git_repo)).returncode == 1
