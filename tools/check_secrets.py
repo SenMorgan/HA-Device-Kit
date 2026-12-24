@@ -25,6 +25,14 @@ or a {name} field of a format string in source code), a YAML !secret.
 Commented-out lines count too. In a comment of a configuration file "name = value" is read only
 when the value is one word or one quoted string, and "--auth value" only when the comment starts
 with it: the rest is prose.
+
+A value that is meant to be public (the default of a setup access point, say) is waived by a line in
+the tracked file .check-secrets-allow of the repository root:
+
+    include/secrets.h.example AP_PASSWORD  # public default of the setup portal
+
+One file, one setting, and a reason. It cannot waive a file that must not be tracked, --auth, or a
+setting for MQTT, OTA or WIFI. Waived findings are printed; an entry that waives nothing is a finding.
 """
 
 from __future__ import annotations
@@ -38,6 +46,10 @@ FORBIDDEN_NAMES = ("platformio_override.ini", "secrets.h", "credentials.h", ".en
 FORBIDDEN_FOLDERS = (".vscode",)
 CONFIG_SUFFIXES = (".ini", ".example", ".yaml", ".yml", ".cfg", ".conf", ".env")
 SOURCE_SUFFIXES = (".h", ".hpp", ".c", ".cc", ".cpp", ".ino")
+
+ALLOW_FILE = ".check-secrets-allow"
+_NEVER_WAIVED = re.compile(r"--auth|MQTT|OTA|WIFI", re.IGNORECASE)
+_ALLOW_LINE = re.compile(r"^(\S.*?)\s+([A-Za-z0-9_-]+)\s+#\s*(\S.*)$")
 
 _NAME = r"[A-Za-z0-9_]*(?:PASSWORD|SSID|TOKEN|(?<![A-Za-z])PASS(?![A-Za-z]))[A-Za-z0-9_]*"
 _BUILD_FLAG = re.compile(rf"-D\s*({_NAME})=(\S*)", re.IGNORECASE)
@@ -106,9 +118,30 @@ def tracked_files(root: Path) -> list[str]:
     return [name for name in result.stdout.decode("utf-8", errors="replace").split("\0") if name]
 
 
-def check(root: Path) -> list[str]:
+def read_waivers(root: Path, names: list[str]) -> tuple[dict[tuple[str, str], str], list[str]]:
+    """({(file, setting): reason}, findings about the waiver file itself)."""
+    waivers: dict[tuple[str, str], str] = {}
     findings: list[str] = []
-    for name in tracked_files(root):
+    if ALLOW_FILE not in names:
+        return waivers, findings
+    for number, line in enumerate((root / ALLOW_FILE).read_text(encoding="utf-8").splitlines(), start=1):
+        if not line.strip() or line.startswith("#"):
+            continue
+        entry = _ALLOW_LINE.match(line)
+        if not entry:
+            findings.append(f"{ALLOW_FILE}:{number}: expected 'file SETTING  # reason'")
+        elif _NEVER_WAIVED.search(entry.group(2)):
+            findings.append(f"{ALLOW_FILE}:{number}: {entry.group(2)} cannot be waived")
+        else:
+            waivers[(entry.group(1), entry.group(2))] = entry.group(3).strip()
+    return waivers, findings
+
+
+def check(root: Path, waived: list[str] | None = None) -> list[str]:
+    names = tracked_files(root)
+    waivers, findings = read_waivers(root, names)
+    used: set[tuple[str, str]] = set()
+    for name in names:
         parts = Path(name).parts
         if parts[-1] in FORBIDDEN_NAMES or any(folder in parts[:-1] for folder in FORBIDDEN_FOLDERS):
             findings.append(f"{name}: this file must not be tracked")
@@ -121,19 +154,28 @@ def check(root: Path) -> list[str]:
         if b"\0" in data[:8192]:
             continue
         for line, setting in scan_text(name, data.decode("utf-8", errors="replace")):
+            if (name, setting) in waivers:
+                used.add((name, setting))
+                if waived is not None:
+                    waived.append(f"{name}:{line}: {setting} waived: {waivers[(name, setting)]}")
+                continue
             findings.append(f"{name}:{line}: a literal value for {setting}")
+    for name, setting in waivers:
+        if (name, setting) not in used:
+            findings.append(f"{ALLOW_FILE}: the entry for {setting} in {name} waives nothing, remove it")
     return findings
 
 
 def main(argv: list[str]) -> int:
     root = Path(argv[0] if argv else ".").resolve()
+    waived: list[str] = []
     try:
-        findings = check(root)
+        findings = check(root, waived)
     except (RuntimeError, FileNotFoundError) as error:
         print(f"check_secrets: {root} is not a usable git repository: {error}", file=sys.stderr)
         return 2
-    for finding in findings:
-        print(finding)
+    for line in waived + findings:
+        print(line)
     if findings:
         print(f"check_secrets: {len(findings)} finding(s). Real values belong in the git-ignored platformio_override.ini.")
         return 1
