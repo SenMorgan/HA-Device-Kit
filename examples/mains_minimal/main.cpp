@@ -1,4 +1,4 @@
-// Reference glue for a class M device: WiFi, MQTT, OTA around the App of app.h.
+// Reference glue for a class M device: WiFi, MQTT, OTA and safe mode around the App of app.h.
 // Everything worth testing is in app.h and in the kit; this file only connects it to the board.
 
 #include <Arduino.h>
@@ -8,6 +8,7 @@
 #include <hakit/config_check.h>
 #include <hakit/esp/platform.h>
 #include <hakit/pubsubclient_port.h>
+#include <hakit/safe_mode.h>
 #include <hakit/wifi_selector.h>
 
 #include "app.h"
@@ -49,17 +50,48 @@ static hakit::LinkConfig linkConfig;
 static Link mqttLink(port, linkConfig);
 static App<Link> app(mqttLink);
 
+// The crash count of safe mode (rule 9.7), in memory that survives a reset but not a power cut.
+#if defined(ESP8266)
+HAKIT_RTC_RANGE_CHECK(hakit::esp::kRtcFirstFreeBlock, hakit::SafeModeCounter::kStorageBytes);
+static hakit::esp::RtcStorage safeModeStorage(hakit::esp::kRtcFirstFreeBlock, hakit::SafeModeCounter::kStorageBytes);
+#else
+RTC_NOINIT_ATTR static uint8_t safeModeBytes[hakit::SafeModeCounter::kStorageBytes];
+static hakit::BufferStorage safeModeStorage(safeModeBytes, sizeof safeModeBytes);
+#endif
+static hakit::SafeModeCounter safeMode(safeModeStorage);
+static const uint32_t kSafeModeMs = 10 * 60000UL;      // then try the normal firmware again
+
 // ESP8266: makes a panic count as a crash and report "exception" (rule 9.7). Empty on ESP32.
 HAKIT_CRASH_MARK_CALLBACK();
 
 static uint32_t randomBelow(uint32_t limit) { return static_cast<uint32_t>(random(static_cast<long>(limit))); }
 static float readTemperature() { return NAN; }         // put the real sensor here; NAN is published as null
 
-void setup() {
-    pinMode(RELAY_PIN, OUTPUT);
+static void startWifiAndOta() {
     WiFi.persistent(false);
     WiFi.mode(WIFI_STA);
-    WiFi.setHostname(HAKIT_SLUG);
+    WiFi.setHostname(HAKIT_SLUG);                          // loop() joins the network
+
+    ArduinoOTA.setHostname(HAKIT_SLUG);
+    ArduinoOTA.setPassword(OTA_PASSWORD);
+    ArduinoOTA.onStart([]() { mqttLink.goOffline(); });    // "offline" before the update, rule 7.1
+    ArduinoOTA.onError([](ota_error_t) { mqttLink.resume(); });
+    ArduinoOTA.begin();
+}
+
+void setup() {
+    Serial.begin(115200);
+    const char* const reason = hakit::esp::restartReason();
+    // First of all, before anything that can crash: after three crashes in a row only WiFi and OTA start.
+    const bool safe = safeMode.begin(reason, millis());
+    if (!safeMode.storageOk()) Serial.println("safe mode is out of order: its storage cannot be used");
+    if (safe) {
+        startWifiAndOta();
+        return;
+    }
+
+    pinMode(RELAY_PIN, OUTPUT);
+    startWifiAndOta();
 
     static char serial[13];
     hakit::esp::serialNumber(serial);
@@ -78,19 +110,20 @@ void setup() {
     port.begin(MQTT_HOST, MQTT_PORT);
     hakit::esp::setTcpTimeout(sock, 2000);
     mqtt.setCallback([](char* topic, uint8_t* payload, unsigned int length) { mqttLink.onMessage(topic, payload, length); });
-    app.setRestartReason(hakit::esp::restartReason());
-
-    ArduinoOTA.setHostname(HAKIT_SLUG);
-    ArduinoOTA.setPassword(OTA_PASSWORD);
-    ArduinoOTA.onStart([]() { mqttLink.goOffline(); });    // "offline" before the update, rule 7.1
-    ArduinoOTA.onError([](ota_error_t) { mqttLink.resume(); });
-    ArduinoOTA.begin();
+    app.setRestartReason(reason);
 }
 
 void loop() {
     const uint32_t now = millis();
     const bool networkUp = WiFi.status() == WL_CONNECTED;
     if (wifi.poll(now, networkUp)) WiFi.begin(wifi.current().ssid, wifi.current().password);
+
+    if (safeMode.safeMode()) {
+        ArduinoOTA.handle();
+        if (safeMode.safeModeExpired(now, kSafeModeMs)) ESP.restart();   // "software" resets the count
+        return;
+    }
+    safeMode.poll(now);                // a stable minute forgets the crashes
 
     app.setTemperature(readTemperature());
     app.setRssi(WiFi.RSSI());
