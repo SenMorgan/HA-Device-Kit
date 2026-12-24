@@ -81,6 +81,9 @@ public:
         return !failed_;
     }
 
+    // True only for a complete document: finish() was called and everything fitted.
+    bool ok() const { return finished_ && !failed_; }
+
     const char* c_str() const { return size_ == 0 ? "" : buffer_; }
     size_t length() const { return length_; }
 

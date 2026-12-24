@@ -1,0 +1,662 @@
+// Layer 1: the class M connection manager on the fakes
+// (Review Focus 1: rollover; Review Focus 2: a failed announce never reports "online").
+
+#define HAKIT_SLUG          "dev"
+#define HAKIT_DEVICE_ID     "dev"
+#define HAKIT_DEVICE_CLASS  'M'
+#define HAKIT_FW_VERSION    "1.0.0"
+#define HAKIT_REPO_URL      "https://example.invalid/dev"
+
+#include <string.h>
+
+#include <string>
+#include <utility>
+#include <vector>
+
+#include <unity.h>
+
+#include <hakit/discovery.h>
+#include <hakit/discovery_macros.h>
+#include <hakit/json_state.h>
+#include <hakit/mqtt_link.h>
+#include <hakit/mqtt_port.h>
+#include <hakit/pubsubclient_port.h>
+#include <hakit/testing/fake_broker.h>
+#include <hakit/testing/fake_clock.h>
+#include <hakit/testing/fake_pubsubclient.h>
+
+HAKIT_DISCOVERY(kPayload,
+    HA_BEGIN("Dev", "Maker", "Model", "rev1")
+    HA_SWITCH(relay, HA_NAME("Relay"))
+    HA_COVER(HA_NAME_NULL)
+    HA_END);
+
+using hakit::LinkConfig;
+using hakit::LinkEvent;
+using hakit::PortState;
+using hakit::testing::FakeBroker;
+using hakit::testing::FakeClock;
+using hakit::testing::FakePubSubClient;
+using hakit::testing::FakeSocket;
+
+namespace {
+
+typedef hakit::PubSubClientPort<FakePubSubClient, FakeSocket> Port;
+typedef hakit::MqttLink<Port> Link;
+
+uint32_t fixedRandom(uint32_t limit) { return limit > 3200 ? 3200 : 0; }
+
+const char* const kSubscriptions[] = {"dev/+/set", "dev/cover/position/set"};
+const char* const kClear[] = {"dev/cover/set"};
+
+struct Seen {
+    uint32_t at;
+    LinkEvent event;
+    std::string topic;
+    std::string payload;
+};
+
+LinkConfig makeConfig(const hakit::DiscoverySource* source) {
+    LinkConfig config;
+    config.connect.clientId = "dev";
+    config.connect.user = "dev";
+    config.connect.password = "secret";
+    config.connect.willTopic = HA_TOPIC_AVAILABILITY;
+    config.connect.willPayload = HA_PAYLOAD_OFFLINE;
+    config.subscriptions = kSubscriptions;
+    config.subscriptionCount = 2;
+    config.clearOnConnect = kClear;
+    config.clearCount = 1;
+    config.discovery = source;
+    config.random = fixedRandom;
+    return config;
+}
+
+struct Rig {
+    FakeClock clock;
+    FakeBroker broker;
+    FakeSocket sock;
+    FakePubSubClient mqtt{broker, clock, sock};
+    Port port{mqtt, sock};
+    hakit::DiscoverySource source = hakit::makeDiscoverySource(HA_TOPIC_DISCOVERY, kPayload, sizeof kPayload - 1, "0123456789ab");
+    LinkConfig config = makeConfig(&source);
+    Link link{port, config};
+    std::vector<Seen> seen;
+    bool networkUp = true;
+    bool mayBlock = true;
+
+    Rig() {
+        port.begin("broker.invalid", 1883);
+        mqtt.setCallback([this](char* topic, uint8_t* payload, size_t length) { link.onMessage(topic, payload, length); });
+    }
+
+    LinkEvent step() {
+        const LinkEvent event = link.poll(clock.now(), networkUp, mayBlock);
+        if (event != LinkEvent::None) {
+            Seen s{clock.now(), event, "", ""};
+            if (event == LinkEvent::Command) {
+                s.topic = link.command().topic;
+                s.payload = std::string(link.command().payload, link.command().length);
+            }
+            seen.push_back(s);
+        }
+        return event;
+    }
+
+    // Polls every 10 ms for ms milliseconds of fake time.
+    void run(uint32_t ms) {
+        const uint32_t start = clock.now();
+        while (clock.now() - start < ms) {
+            step();
+            clock.advance(10);
+        }
+    }
+
+    int count(LinkEvent event) const {
+        int n = 0;
+        for (const Seen& s : seen) n += s.event == event ? 1 : 0;
+        return n;
+    }
+
+    const Seen* first(LinkEvent event) const {
+        for (const Seen& s : seen) {
+            if (s.event == event) return &s;
+        }
+        return nullptr;
+    }
+};
+
+// A port whose connect does not block (the shape of an asynchronous client).
+struct ManualPort {
+    static constexpr bool kBlockingConnect = false;
+    PortState current = PortState::Disconnected;
+    int starts = 0, aborts = 0, disconnects = 0, loops = 0;
+    bool writable = true;
+    std::vector<std::string> published;
+    std::vector<std::string> subscribed;
+
+    void startConnect(const hakit::ConnectOptions&) { ++starts; current = PortState::Connecting; }
+    PortState state() { return current; }
+    void loop() { ++loops; }
+    bool publish(const char* topic, const uint8_t*, size_t, bool) { published.push_back(topic); return true; }
+    bool subscribe(const char* filter) { subscribed.push_back(filter); return true; }
+    bool publishDiscovery(const hakit::DiscoverySource& source) { published.push_back(source.topic); return true; }
+    void abort() { ++aborts; current = PortState::Disconnected; }
+    void disconnect() { ++disconnects; current = PortState::Disconnected; }
+    bool canPublishNow(size_t) { return writable; }
+};
+
+}  // namespace
+
+void setUp() {}
+void tearDown() {}
+
+void test_connect_sequence_order() {
+    Rig r;
+    r.run(100);
+    TEST_ASSERT_EQUAL(3, static_cast<int>(r.broker.log.size()));
+    TEST_ASSERT_EQUAL_STRING("dev/cover/set", r.broker.log[0].topic.c_str());
+    TEST_ASSERT_EQUAL_STRING("", r.broker.log[0].payload.c_str());
+    TEST_ASSERT_TRUE(r.broker.log[0].retained);
+    TEST_ASSERT_EQUAL_STRING(HA_TOPIC_DISCOVERY, r.broker.log[1].topic.c_str());
+    TEST_ASSERT_TRUE(r.broker.log[1].retained);
+    TEST_ASSERT_TRUE(r.broker.log[1].payload.find("\"sn\":\"0123456789ab\"") != std::string::npos);
+    TEST_ASSERT_EQUAL_STRING("dev/availability", r.broker.log[2].topic.c_str());
+    TEST_ASSERT_EQUAL_STRING("online", r.broker.log[2].payload.c_str());
+    TEST_ASSERT_TRUE(r.broker.log[2].retained);
+    TEST_ASSERT_EQUAL(1, r.count(LinkEvent::Connected));
+    TEST_ASSERT_EQUAL(1, static_cast<int>(r.seen.size()));
+    TEST_ASSERT_TRUE(r.link.connected());
+    // Client id, credentials, will and the port's settings.
+    TEST_ASSERT_EQUAL_STRING("dev", r.mqtt.lastClientId.c_str());
+    TEST_ASSERT_EQUAL_STRING("dev", r.mqtt.lastUser.c_str());
+    TEST_ASSERT_EQUAL_STRING("secret", r.mqtt.lastPassword.c_str());
+    const int session = r.broker.sessionOf("dev");
+    TEST_ASSERT_TRUE(session >= 0);
+    TEST_ASSERT_NOT_NULL(r.broker.willOf(session));
+    TEST_ASSERT_EQUAL_STRING("dev/availability", r.broker.willOf(session)->topic.c_str());
+    TEST_ASSERT_EQUAL_STRING("offline", r.broker.willOf(session)->payload.c_str());
+    TEST_ASSERT_TRUE(r.broker.willOf(session)->retain);
+    TEST_ASSERT_EQUAL(3, r.mqtt.socketTimeoutS);
+    TEST_ASSERT_EQUAL_STRING("broker.invalid", r.mqtt.host.c_str());
+    TEST_ASSERT_EQUAL(1883, r.mqtt.port);
+    TEST_ASSERT_EQUAL(0, r.broker.violations);
+}
+
+void test_stale_retained_command_is_never_delivered() {
+    Rig r;
+    r.broker.setRetained("dev/cover/set", "OPEN");
+    r.run(1000);
+    TEST_ASSERT_EQUAL(0, r.count(LinkEvent::Command));
+    TEST_ASSERT_NULL(r.broker.retained("dev/cover/set"));
+    TEST_ASSERT_EQUAL(1, r.count(LinkEvent::Connected));
+}
+
+void test_retained_idempotent_command_is_delivered_as_command() {
+    Rig r;
+    r.broker.setRetained("dev/relay/set", "ON");
+    r.run(1000);
+    TEST_ASSERT_EQUAL(1, r.count(LinkEvent::Command));
+    TEST_ASSERT_EQUAL_STRING("dev/relay/set", r.first(LinkEvent::Command)->topic.c_str());
+    TEST_ASSERT_EQUAL_STRING("ON", r.first(LinkEvent::Command)->payload.c_str());
+    TEST_ASSERT_NOT_NULL(r.broker.retained("dev/relay/set"));
+}
+
+void test_states_due_10_s_after_connect() {
+    Rig r;
+    r.run(9990);
+    TEST_ASSERT_EQUAL(0, r.count(LinkEvent::StatesDue));
+    r.run(20);
+    TEST_ASSERT_EQUAL(1, r.count(LinkEvent::StatesDue));
+    TEST_ASSERT_EQUAL_UINT32(10000, r.first(LinkEvent::StatesDue)->at);
+    r.run(60000);
+    TEST_ASSERT_EQUAL(1, r.count(LinkEvent::StatesDue));
+}
+
+void test_ha_online_gives_states_due_after_jitter() {
+    Rig r;
+    r.run(20000);
+    r.seen.clear();
+    r.broker.publishFrom("homeassistant/status", "online");
+    const uint32_t sent = r.clock.now();
+    r.run(6000);
+    TEST_ASSERT_EQUAL(1, r.count(LinkEvent::StatesDue));
+    TEST_ASSERT_UINT32_WITHIN(20, 3200, r.first(LinkEvent::StatesDue)->at - sent);
+    TEST_ASSERT_EQUAL(1, static_cast<int>(r.seen.size()));
+}
+
+void test_ha_offline_and_other_payloads_are_ignored() {
+    Rig r;
+    r.run(20000);
+    r.seen.clear();
+    r.broker.publishFrom("homeassistant/status", "offline");
+    r.broker.publishFrom("homeassistant/status", "");
+    r.broker.publishFrom("homeassistant/status", "ONLINE");
+    r.broker.publishFrom("homeassistant/status", "online ");
+    r.broker.publishFrom("homeassistant/status", std::string("online\0x", 8));
+    r.run(10000);
+    TEST_ASSERT_EQUAL(0, static_cast<int>(r.seen.size()));
+}
+
+void test_ha_status_is_not_a_command() {
+    Rig r;
+    r.run(100);
+    r.broker.publishFrom("homeassistant/status", "online");
+    r.run(6000);
+    TEST_ASSERT_EQUAL(0, r.count(LinkEvent::Command));
+}
+
+void test_command_event_carries_topic_and_payload() {
+    Rig r;
+    r.run(100);
+    r.broker.publishFrom("dev/relay/set", "ON");
+    r.broker.publishFrom("dev/cover/position/set", "42");
+    r.broker.publishFrom("dev/relay/state", "ignored: not subscribed");
+    r.run(100);
+    TEST_ASSERT_EQUAL(2, r.count(LinkEvent::Command));
+    TEST_ASSERT_EQUAL_STRING("dev/relay/set", r.seen[1].topic.c_str());
+    TEST_ASSERT_EQUAL_STRING("ON", r.seen[1].payload.c_str());
+    TEST_ASSERT_EQUAL_STRING("dev/cover/position/set", r.seen[2].topic.c_str());
+    TEST_ASSERT_EQUAL_STRING("42", r.seen[2].payload.c_str());
+}
+
+void test_events_come_one_per_poll_in_order() {
+    Rig r;
+    r.broker.setRetained("dev/relay/set", "ON");
+    TEST_ASSERT_EQUAL(LinkEvent::Connected, r.step());            // the whole announce happens in this poll
+    TEST_ASSERT_EQUAL(LinkEvent::Command, r.step());
+    TEST_ASSERT_EQUAL(LinkEvent::None, r.step());
+    // A command and StatesDue pending together: Command first.
+    r.clock.advance(10000);
+    r.broker.publishFrom("dev/relay/set", "OFF");
+    TEST_ASSERT_EQUAL(LinkEvent::Command, r.step());
+    TEST_ASSERT_EQUAL(LinkEvent::StatesDue, r.step());
+    TEST_ASSERT_EQUAL(LinkEvent::None, r.step());
+    // A loss with a command still queued: Disconnected first, then Connected, then the command.
+    r.broker.publishFrom("dev/relay/set", "ON");
+    r.mqtt.loop();                                                // the command reaches the inbox ...
+    r.sock.stop();                                                // ... and the connection dies
+    TEST_ASSERT_EQUAL(LinkEvent::Disconnected, r.step());
+    r.clock.advance(5000);
+    TEST_ASSERT_EQUAL(LinkEvent::Connected, r.step());
+    TEST_ASSERT_EQUAL(LinkEvent::Command, r.step());
+}
+
+void test_no_connect_while_network_down() {
+    Rig r;
+    r.networkUp = false;
+    r.run(60000);
+    TEST_ASSERT_EQUAL(0, r.mqtt.connectAttempts);
+    r.networkUp = true;
+    r.run(20);
+    TEST_ASSERT_EQUAL(1, r.mqtt.connectAttempts);
+    TEST_ASSERT_TRUE(r.link.connected());
+}
+
+void test_no_connect_while_may_block_is_false() {
+    Rig r;
+    r.mayBlock = false;
+    r.run(60000);
+    TEST_ASSERT_EQUAL(0, r.mqtt.connectAttempts);
+    r.mayBlock = true;
+    r.run(20);
+    TEST_ASSERT_EQUAL(1, r.mqtt.connectAttempts);
+    // Once connected, events keep coming while mayBlock is false.
+    r.mayBlock = false;
+    r.broker.publishFrom("dev/relay/set", "ON");
+    r.run(100);
+    TEST_ASSERT_EQUAL(1, r.count(LinkEvent::Command));
+}
+
+void test_backoff_5_10_20_40_60_while_broker_down() {
+    Rig r;
+    r.broker.up = false;
+    r.mqtt.connectBlocksMs = 2000;
+    r.run(280000);
+    const uint32_t pauses[] = {5000, 10000, 20000, 40000, 60000, 60000};
+    TEST_ASSERT_TRUE(r.mqtt.connectTimes.size() >= 7);
+    TEST_ASSERT_EQUAL_UINT32(0, r.mqtt.connectTimes[0]);
+    for (size_t i = 0; i < 6; ++i) {
+        const uint32_t endOfAttempt = r.mqtt.connectTimes[i] + 2000;
+        // Counted from the end of the blocking attempt (the link sees the time on its next poll).
+        TEST_ASSERT_UINT32_WITHIN(20, pauses[i], r.mqtt.connectTimes[i + 1] - endOfAttempt);
+        TEST_ASSERT_TRUE(r.mqtt.connectTimes[i + 1] - endOfAttempt >= pauses[i]);
+    }
+    TEST_ASSERT_EQUAL(0, static_cast<int>(r.seen.size()));       // never connected: no Disconnected either
+}
+
+void test_backoff_resets_after_a_successful_announce() {
+    Rig r;
+    r.broker.up = false;
+    r.run(40000);                                 // attempts at 0, 5, 15, 35 s
+    TEST_ASSERT_EQUAL(4, r.mqtt.connectAttempts);
+    r.broker.up = true;
+    r.run(40000);                                 // the next one at 75 s succeeds
+    TEST_ASSERT_TRUE(r.link.connected());
+    const int attempts = r.mqtt.connectAttempts;
+    r.broker.up = false;
+    r.broker.restart(true);
+    const uint32_t lostAt = r.clock.now();
+    r.run(5500);
+    TEST_ASSERT_EQUAL(attempts + 1, r.mqtt.connectAttempts);      // 5 s after the loss, not 60
+    TEST_ASSERT_UINT32_WITHIN(30, 5000, r.mqtt.connectTimes.back() - lostAt);
+    r.run(9000);
+    TEST_ASSERT_EQUAL(attempts + 1, r.mqtt.connectAttempts);      // the loss counted as the first failure,
+    r.run(1500);
+    TEST_ASSERT_EQUAL(attempts + 2, r.mqtt.connectAttempts);      // so the next pause is 10 s
+}
+
+void test_failed_subscribe_aborts_and_retries() {
+    Rig r;
+    r.mqtt.failSubscribes = 1;
+    r.run(4990);
+    TEST_ASSERT_EQUAL(1, r.sock.stops);
+    TEST_ASSERT_EQUAL(0, r.count(LinkEvent::Connected));
+    TEST_ASSERT_FALSE(r.broker.has("dev/availability", "online"));
+    TEST_ASSERT_EQUAL(1, r.mqtt.connectAttempts);
+    r.run(100);
+    TEST_ASSERT_EQUAL(2, r.mqtt.connectAttempts);
+    TEST_ASSERT_EQUAL(1, r.count(LinkEvent::Connected));
+    TEST_ASSERT_EQUAL(0, r.count(LinkEvent::Disconnected));
+}
+
+void test_failed_discovery_aborts_and_never_publishes_online() {
+    Rig r;
+    r.mqtt.failWriteAfterBytes = 200;
+    r.run(100);
+    TEST_ASSERT_FALSE(r.broker.has("dev/availability", "online"));
+    TEST_ASSERT_EQUAL(0, r.count(LinkEvent::Connected));
+    TEST_ASSERT_NULL(r.broker.retained(HA_TOPIC_DISCOVERY));
+    TEST_ASSERT_EQUAL(1, r.sock.stops);
+    TEST_ASSERT_FALSE(r.link.connected());
+    TEST_ASSERT_EQUAL(0, r.broker.violations);
+    // The aborted session's will says "offline"; the retry succeeds.
+    TEST_ASSERT_EQUAL_STRING("offline", r.broker.retained("dev/availability")->c_str());
+    r.mqtt.failWriteAfterBytes = -1;
+    r.run(6000);
+    TEST_ASSERT_EQUAL(1, r.count(LinkEvent::Connected));
+    TEST_ASSERT_EQUAL_STRING("online", r.broker.retained("dev/availability")->c_str());
+}
+
+void test_failed_clear_or_online_publish_aborts() {
+    Rig r;
+    r.mqtt.failPublishes = 1;                     // the clearing publish
+    r.run(100);
+    TEST_ASSERT_EQUAL(0, r.count(LinkEvent::Connected));
+    TEST_ASSERT_EQUAL(1, r.sock.stops);
+    r.run(6000);
+    TEST_ASSERT_EQUAL(1, r.count(LinkEvent::Connected));
+}
+
+void test_lost_connection_emits_disconnected_then_reconnects() {
+    Rig r;
+    r.run(1000);
+    r.mqtt.linkDown = true;
+    r.run(100);
+    TEST_ASSERT_EQUAL(1, r.count(LinkEvent::Disconnected));
+    TEST_ASSERT_FALSE(r.link.connected());
+    TEST_ASSERT_FALSE(r.link.publish("dev/relay/state", "ON", true));
+    r.mqtt.linkDown = false;
+    r.run(6000);
+    TEST_ASSERT_EQUAL(2, r.count(LinkEvent::Connected));
+    TEST_ASSERT_EQUAL(1, r.count(LinkEvent::Disconnected));
+    TEST_ASSERT_EQUAL(LinkEvent::Connected, r.seen[0].event);
+    TEST_ASSERT_EQUAL(LinkEvent::Disconnected, r.seen[1].event);
+    TEST_ASSERT_EQUAL(LinkEvent::Connected, r.seen[2].event);
+}
+
+void test_broker_restart_republishes_discovery_and_online() {
+    Rig r;
+    r.run(1000);
+    r.broker.clearLog();
+    r.broker.restart(false);                      // the retained store is gone
+    r.run(7000);
+    TEST_ASSERT_EQUAL(1, r.count(LinkEvent::Disconnected));
+    TEST_ASSERT_EQUAL(2, r.count(LinkEvent::Connected));
+    TEST_ASSERT_NOT_NULL(r.broker.retained(HA_TOPIC_DISCOVERY));
+    TEST_ASSERT_EQUAL_STRING("online", r.broker.retained("dev/availability")->c_str());
+    r.run(10000);
+    TEST_ASSERT_EQUAL(1, r.count(LinkEvent::StatesDue));          // only the one after the second discovery:
+                                                                   // the first was disarmed by the loss
+}
+
+void test_go_offline_publishes_offline_and_stays_down() {
+    Rig r;
+    r.run(1000);
+    r.link.goOffline();
+    TEST_ASSERT_EQUAL_STRING("offline", r.broker.retained("dev/availability")->c_str());
+    TEST_ASSERT_EQUAL_STRING("offline", r.broker.log.back().payload.c_str());
+    TEST_ASSERT_FALSE(r.link.connected());
+    TEST_ASSERT_FALSE(r.mqtt.connected());
+    TEST_ASSERT_EQUAL(0, r.sock.stops);           // a clean disconnect, not an abort
+    const int attempts = r.mqtt.connectAttempts;
+    r.run(120000);
+    TEST_ASSERT_EQUAL(attempts, r.mqtt.connectAttempts);
+    TEST_ASSERT_EQUAL(0, r.count(LinkEvent::Disconnected));       // the caller asked for it
+    r.link.resume();
+    r.run(20);
+    TEST_ASSERT_EQUAL(attempts + 1, r.mqtt.connectAttempts);
+    TEST_ASSERT_TRUE(r.link.connected());
+    TEST_ASSERT_EQUAL_STRING("online", r.broker.retained("dev/availability")->c_str());
+}
+
+void test_publish_state_is_not_retained_and_fails_when_disconnected() {
+    Rig r;
+    char buffer[64];
+    hakit::JsonState state(buffer, sizeof buffer);
+    state.integer("rssi", -61);
+    TEST_ASSERT_TRUE(state.finish());
+    TEST_ASSERT_FALSE(r.link.publishState(state));                // not connected yet
+    r.run(100);
+    TEST_ASSERT_TRUE(r.link.publishState(state));
+    TEST_ASSERT_EQUAL_STRING("dev/state", r.broker.log.back().topic.c_str());
+    TEST_ASSERT_EQUAL_STRING("{\"rssi\":-61}", r.broker.log.back().payload.c_str());
+    TEST_ASSERT_FALSE(r.broker.log.back().retained);
+    TEST_ASSERT_NULL(r.broker.retained("dev/state"));
+
+    // A document that did not fit, or that was not finished, is never sent.
+    const size_t before = r.broker.log.size();
+    char small[8];
+    hakit::JsonState overfull(small, sizeof small);
+    overfull.integer("temperature", 1);
+    TEST_ASSERT_FALSE(overfull.finish());
+    TEST_ASSERT_FALSE(r.link.publishState(overfull));
+    hakit::JsonState open(buffer, sizeof buffer);
+    open.integer("rssi", 1);
+    TEST_ASSERT_FALSE(r.link.publishState(open));
+    TEST_ASSERT_EQUAL(before, r.broker.log.size());
+
+    // A failed write is reported.
+    hakit::JsonState again(buffer, sizeof buffer);
+    again.integer("rssi", 2);
+    again.finish();
+    r.mqtt.failPublishes = 1;
+    TEST_ASSERT_FALSE(r.link.publishState(again));
+    TEST_ASSERT_TRUE(r.link.publishState(again));
+}
+
+void test_publish_overloads() {
+    Rig r;
+    r.run(100);
+    TEST_ASSERT_TRUE(r.link.publish("dev/relay/state", "ON", true));
+    TEST_ASSERT_EQUAL_STRING("ON", r.broker.retained("dev/relay/state")->c_str());
+    TEST_ASSERT_TRUE(r.link.publish("dev/button/event", HA_EVENT_PRESS));
+    TEST_ASSERT_FALSE(r.broker.log.back().retained);
+    const uint8_t raw[2] = {'4', '2'};
+    TEST_ASSERT_TRUE(r.link.publish("dev/cover/position", raw, 2, true));
+    TEST_ASSERT_EQUAL_STRING("42", r.broker.retained("dev/cover/position")->c_str());
+}
+
+void test_publish_if_idle_never_blocks() {                        // an actuator is moving
+    Rig r;
+    r.run(100);
+    const size_t before = r.broker.log.size();
+    r.sock.writable = 10;                         // the send buffer is nearly full
+    TEST_ASSERT_FALSE(r.link.publishIfIdle("dev/cover/position", "42", true));
+    TEST_ASSERT_EQUAL(before, r.broker.log.size());
+    TEST_ASSERT_TRUE(r.link.connected());         // nothing was attempted, nothing is broken
+    // "dev/cover/position" (18) + "42" (2) + 7 bytes of framing = 27.
+    r.sock.writable = 26;
+    TEST_ASSERT_FALSE(r.link.publishIfIdle("dev/cover/position", "42", true));
+    r.sock.writable = 27;
+    TEST_ASSERT_TRUE(r.link.publishIfIdle("dev/cover/position", "42", true));
+    TEST_ASSERT_EQUAL_STRING("42", r.broker.retained("dev/cover/position")->c_str());
+    char buffer[32];
+    hakit::JsonState state(buffer, sizeof buffer);
+    state.integer("rssi", -61);
+    state.finish();
+    r.sock.writable = 0;
+    TEST_ASSERT_FALSE(r.link.publishStateIfIdle(state));
+    r.sock.writable = 2920;
+    TEST_ASSERT_TRUE(r.link.publishStateIfIdle(state));
+    r.link.goOffline();
+    TEST_ASSERT_FALSE(r.link.publishIfIdle("dev/cover/position", "42", true));
+}
+
+void test_inbox_overflow_does_not_block_the_link() {
+    Rig r;
+    r.run(100);
+    for (int i = 0; i < 10; ++i) r.broker.publishFrom("dev/relay/set", "ON");
+    for (int i = 0; i < 10; ++i) r.mqtt.loop();   // ten messages arrive before the loop gets to them
+    r.broker.publishFrom("dev/relay/set", std::string(500, 'x'));   // and one that is far too long
+    r.run(1000);
+    TEST_ASSERT_EQUAL(4, r.count(LinkEvent::Command));            // the inbox holds four
+    TEST_ASSERT_EQUAL_UINT32(7, r.link.droppedCommands());
+    TEST_ASSERT_TRUE(r.link.connected());
+    r.broker.publishFrom("dev/relay/set", "OFF");
+    r.run(100);
+    TEST_ASSERT_EQUAL(5, r.count(LinkEvent::Command));
+    TEST_ASSERT_EQUAL_STRING("OFF", r.seen.back().payload.c_str());
+}
+
+void test_link_survives_rollover() {
+    Rig r;
+    r.clock.set(0xFFFFF000u);
+    r.broker.up = false;
+    r.run(1000);                                  // a failed attempt before the rollover
+    r.broker.up = true;
+    r.run(30000);
+    TEST_ASSERT_EQUAL(1, r.count(LinkEvent::Connected));
+    TEST_ASSERT_EQUAL(1, r.count(LinkEvent::StatesDue));
+    TEST_ASSERT_UINT32_WITHIN(20, 10000, r.first(LinkEvent::StatesDue)->at - r.first(LinkEvent::Connected)->at);
+    TEST_ASSERT_TRUE(r.first(LinkEvent::Connected)->at < 0x10000u);   // connected after the rollover
+}
+
+void test_zero_subscriptions_and_zero_clear_topics() {            // a sensor-only device
+    Rig r;
+    LinkConfig config = makeConfig(&r.source);
+    config.subscriptions = nullptr;
+    config.subscriptionCount = 0;
+    config.clearOnConnect = nullptr;
+    config.clearCount = 0;
+    Link link(r.port, config);
+    r.mqtt.setCallback([&link](char* topic, uint8_t* payload, size_t length) { link.onMessage(topic, payload, length); });
+    TEST_ASSERT_EQUAL(LinkEvent::Connected, link.poll(0, true, true));
+    TEST_ASSERT_EQUAL(2, static_cast<int>(r.broker.log.size()));  // discovery, online
+    TEST_ASSERT_EQUAL_STRING(HA_TOPIC_DISCOVERY, r.broker.log[0].topic.c_str());
+    TEST_ASSERT_EQUAL_STRING("online", r.broker.log[1].payload.c_str());
+    // It still listens to Home Assistant's status and to nothing else.
+    r.broker.publishFrom("dev/relay/set", "ON");
+    r.broker.publishFrom("homeassistant/status", "online");
+    LinkEvent event = LinkEvent::None;
+    for (uint32_t t = 10; t <= 4000 && event == LinkEvent::None; t += 10) event = link.poll(t, true, true);
+    TEST_ASSERT_EQUAL(LinkEvent::None, event);    // the 10 s after discovery are not shortened
+    for (uint32_t t = 4000; t <= 10000 && event == LinkEvent::None; t += 10) event = link.poll(t, true, true);
+    TEST_ASSERT_EQUAL(LinkEvent::StatesDue, event);
+}
+
+void test_no_will_and_no_discovery_are_allowed() {
+    Rig r;
+    LinkConfig config = makeConfig(nullptr);
+    config.connect.willTopic = nullptr;
+    config.connect.willPayload = nullptr;
+    config.connect.user = nullptr;
+    config.connect.password = nullptr;
+    Link link(r.port, config);
+    TEST_ASSERT_EQUAL(LinkEvent::Connected, link.poll(0, true, true));
+    TEST_ASSERT_EQUAL(1, static_cast<int>(r.broker.log.size()));  // only the clearing publish
+    TEST_ASSERT_NULL(r.broker.willOf(r.broker.sessionOf("dev")));
+    link.goOffline();
+    TEST_ASSERT_EQUAL(1, static_cast<int>(r.broker.log.size()));
+}
+
+void test_non_blocking_port_connects_then_announces() {
+    ManualPort port;
+    hakit::DiscoverySource source = hakit::makeDiscoverySource(HA_TOPIC_DISCOVERY, kPayload, sizeof kPayload - 1, nullptr);
+    LinkConfig config = makeConfig(&source);
+    hakit::MqttLink<ManualPort> link(port, config);
+    TEST_ASSERT_EQUAL(LinkEvent::None, link.poll(0, true, true));
+    TEST_ASSERT_EQUAL(1, port.starts);
+    TEST_ASSERT_EQUAL(LinkEvent::None, link.poll(500, true, true));
+    TEST_ASSERT_EQUAL(1, port.starts);
+    TEST_ASSERT_FALSE(link.connected());
+    port.current = PortState::Connected;
+    TEST_ASSERT_EQUAL(LinkEvent::None, link.poll(600, true, false));   // announcing would block: wait
+    TEST_ASSERT_EQUAL(LinkEvent::None, link.poll(20000, true, false)); // and no timeout while the port is connected
+    TEST_ASSERT_EQUAL(0, port.aborts);
+    TEST_ASSERT_EQUAL(LinkEvent::Connected, link.poll(20010, true, true));
+    TEST_ASSERT_EQUAL(3, static_cast<int>(port.subscribed.size()));
+    TEST_ASSERT_EQUAL_STRING("homeassistant/status", port.subscribed[2].c_str());
+    TEST_ASSERT_EQUAL(3, static_cast<int>(port.published.size()));     // clear, discovery, online
+    port.writable = false;
+    TEST_ASSERT_FALSE(link.publishIfIdle("dev/x", "1"));
+    TEST_ASSERT_EQUAL(3, static_cast<int>(port.published.size()));
+}
+
+void test_non_blocking_connect_times_out() {
+    ManualPort port;
+    LinkConfig config = makeConfig(nullptr);
+    config.connectTimeoutMs = 8000;
+    hakit::MqttLink<ManualPort> link(port, config);
+    link.poll(1000, true, true);
+    TEST_ASSERT_EQUAL(1, port.starts);
+    link.poll(8999, true, true);
+    TEST_ASSERT_EQUAL(0, port.aborts);
+    link.poll(9000, true, true);
+    TEST_ASSERT_EQUAL(1, port.aborts);
+    link.poll(13999, true, true);
+    TEST_ASSERT_EQUAL(1, port.starts);            // the pause of 5 s runs
+    link.poll(14010, true, true);
+    TEST_ASSERT_EQUAL(2, port.starts);
+    // A port that reports the failure itself is not waited for.
+    port.current = PortState::Disconnected;
+    link.poll(14020, true, true);
+    TEST_ASSERT_EQUAL(2, port.aborts);            // the socket is closed in any case
+    link.poll(24019, true, true);
+    TEST_ASSERT_EQUAL(2, port.starts);            // second failure: 10 s
+    link.poll(24030, true, true);
+    TEST_ASSERT_EQUAL(3, port.starts);
+}
+
+int main(int, char**) {
+    UNITY_BEGIN();
+    RUN_TEST(test_connect_sequence_order);
+    RUN_TEST(test_stale_retained_command_is_never_delivered);
+    RUN_TEST(test_retained_idempotent_command_is_delivered_as_command);
+    RUN_TEST(test_states_due_10_s_after_connect);
+    RUN_TEST(test_ha_online_gives_states_due_after_jitter);
+    RUN_TEST(test_ha_offline_and_other_payloads_are_ignored);
+    RUN_TEST(test_ha_status_is_not_a_command);
+    RUN_TEST(test_command_event_carries_topic_and_payload);
+    RUN_TEST(test_events_come_one_per_poll_in_order);
+    RUN_TEST(test_no_connect_while_network_down);
+    RUN_TEST(test_no_connect_while_may_block_is_false);
+    RUN_TEST(test_backoff_5_10_20_40_60_while_broker_down);
+    RUN_TEST(test_backoff_resets_after_a_successful_announce);
+    RUN_TEST(test_failed_subscribe_aborts_and_retries);
+    RUN_TEST(test_failed_discovery_aborts_and_never_publishes_online);
+    RUN_TEST(test_failed_clear_or_online_publish_aborts);
+    RUN_TEST(test_lost_connection_emits_disconnected_then_reconnects);
+    RUN_TEST(test_broker_restart_republishes_discovery_and_online);
+    RUN_TEST(test_go_offline_publishes_offline_and_stays_down);
+    RUN_TEST(test_publish_state_is_not_retained_and_fails_when_disconnected);
+    RUN_TEST(test_publish_overloads);
+    RUN_TEST(test_publish_if_idle_never_blocks);
+    RUN_TEST(test_inbox_overflow_does_not_block_the_link);
+    RUN_TEST(test_link_survives_rollover);
+    RUN_TEST(test_zero_subscriptions_and_zero_clear_topics);
+    RUN_TEST(test_no_will_and_no_discovery_are_allowed);
+    RUN_TEST(test_non_blocking_port_connects_then_announces);
+    RUN_TEST(test_non_blocking_connect_times_out);
+    return UNITY_END();
+}
