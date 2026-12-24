@@ -49,6 +49,18 @@ typedef hakit::MqttLink<Port> Link;
 static_assert(std::is_constructible<Link, Port&, const LinkConfig&>::value, "named config");
 static_assert(!std::is_constructible<Link, Port&, LinkConfig>::value, "temporary config");
 
+// publish(topic, char*, length), the habit from PubSubClient, would turn the length into retain = true.
+template <class T, class = void> struct CanPublish : std::false_type {};
+template <class T>
+struct CanPublish<T, decltype(void(std::declval<Link&>().publish("t", std::declval<char*>(), std::declval<T>())))> : std::true_type {};
+template <class T, class = void> struct CanPublishIfIdle : std::false_type {};
+template <class T>
+struct CanPublishIfIdle<T, decltype(void(std::declval<Link&>().publishIfIdle("t", std::declval<char*>(), std::declval<T>())))> : std::true_type {};
+static_assert(CanPublish<bool>::value && CanPublish<const bool&>::value, "a bool is the retain flag");
+static_assert(!CanPublish<size_t>::value && !CanPublish<int>::value && !CanPublish<unsigned int>::value, "a length is not");
+static_assert(CanPublishIfIdle<bool>::value && CanPublishIfIdle<const bool&>::value, "a bool is the retain flag");
+static_assert(!CanPublishIfIdle<size_t>::value && !CanPublishIfIdle<int>::value, "a length is not");
+
 uint32_t fixedRandom(uint32_t limit) { return limit > 3200 ? 3200 : 0; }
 
 const char* const kSubscriptions[] = {"dev/+/set", "dev/cover/position/set"};
@@ -539,7 +551,7 @@ void test_publish_state_is_not_retained_and_fails_when_disconnected() {
     // A failed write is reported.
     hakit::JsonState again(buffer, sizeof buffer);
     again.integer("rssi", 2);
-    again.finish();
+    (void)again.finish();
     r.mqtt.failPublishes = 1;
     TEST_ASSERT_FALSE(r.link.publishState(again));
     TEST_ASSERT_EQUAL(1, r.sock.stops);           // part of a packet may be on the wire: the connection is closed
@@ -578,7 +590,7 @@ void test_publish_if_idle_never_blocks() {                        // an actuator
     char buffer[32];
     hakit::JsonState state(buffer, sizeof buffer);
     state.integer("rssi", -61);
-    state.finish();
+    (void)state.finish();
     r.sock.writable = 0;
     TEST_ASSERT_FALSE(r.link.publishStateIfIdle(state));
     r.sock.writable = 1072;
@@ -689,23 +701,23 @@ void test_non_blocking_connect_times_out() {
     LinkConfig config = makeConfig(nullptr);
     config.connectTimeoutMs = 8000;
     hakit::MqttLink<ManualPort> link(port, config);
-    link.poll(1000, true, true);
+    (void)link.poll(1000, true, true);
     TEST_ASSERT_EQUAL(1, port.starts);
-    link.poll(8999, true, true);
+    (void)link.poll(8999, true, true);
     TEST_ASSERT_EQUAL(0, port.aborts);
-    link.poll(9000, true, true);
+    (void)link.poll(9000, true, true);
     TEST_ASSERT_EQUAL(1, port.aborts);
-    link.poll(13999, true, true);
+    (void)link.poll(13999, true, true);
     TEST_ASSERT_EQUAL(1, port.starts);            // the pause of 5 s runs
-    link.poll(14010, true, true);
+    (void)link.poll(14010, true, true);
     TEST_ASSERT_EQUAL(2, port.starts);
     // A port that reports the failure itself is not waited for.
     port.current = PortState::Disconnected;
-    link.poll(14020, true, true);
+    (void)link.poll(14020, true, true);
     TEST_ASSERT_EQUAL(2, port.aborts);            // the socket is closed in any case
-    link.poll(24019, true, true);
+    (void)link.poll(24019, true, true);
     TEST_ASSERT_EQUAL(2, port.starts);            // second failure: 10 s
-    link.poll(24030, true, true);
+    (void)link.poll(24030, true, true);
     TEST_ASSERT_EQUAL(3, port.starts);
 }
 
@@ -835,8 +847,31 @@ void test_state_is_published_when_the_config_is_filled_after_construction() {
     TEST_ASSERT_EQUAL_STRING("dev/state", r.broker.log.back().topic.c_str());
 }
 
+// The real clients cannot connect with a null will message or a null client id (3.3.2 fails every
+// attempt, 2.8.0 reads address 0): the port repairs the first and refuses the second.
+void test_will_without_a_payload_becomes_offline() {
+    Rig r;
+    r.config.connect.willPayload = nullptr;
+    TEST_ASSERT_EQUAL(LinkEvent::Connected, r.step());
+    TEST_ASSERT_NOT_NULL(r.broker.willOf(r.mqtt.session()));
+    TEST_ASSERT_EQUAL_STRING("offline", r.broker.willOf(r.mqtt.session())->payload.c_str());
+}
+
+void test_missing_client_id_never_reaches_the_client() {
+    Rig r;
+    r.config.connect.clientId = nullptr;
+    r.run(20000);
+    TEST_ASSERT_EQUAL(0, r.mqtt.connectAttempts);
+    TEST_ASSERT_FALSE(r.link.connected());
+    r.config.connect.clientId = "dev";                 // filled in later: the next attempt connects
+    r.run(60000);
+    TEST_ASSERT_TRUE(r.link.connected());
+}
+
 int main(int, char**) {
     UNITY_BEGIN();
+    RUN_TEST(test_will_without_a_payload_becomes_offline);
+    RUN_TEST(test_missing_client_id_never_reaches_the_client);
     RUN_TEST(test_connect_sequence_order);
     RUN_TEST(test_stale_retained_command_is_never_delivered);
     RUN_TEST(test_clear_denied_by_the_broker_lets_the_stale_command_through);

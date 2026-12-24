@@ -31,11 +31,11 @@
 namespace hakit {
 
 struct ConnectOptions {
-    const char* clientId = nullptr;      // HAKIT_SLUG
+    const char* clientId = nullptr;      // HAKIT_SLUG; mandatory: without it no connection is attempted
     const char* user = nullptr;          // nullptr = anonymous; by rule 10.8 the device's own login, equal to the slug
     const char* password = nullptr;
     const char* willTopic = nullptr;     // nullptr = no will (classes B, E)
-    const char* willPayload = nullptr;   // published retained with QoS 1
+    const char* willPayload = nullptr;   // published retained with QoS 1; nullptr = "offline"
 };
 
 enum class PortState : uint8_t { Disconnected, Connecting, Connected };

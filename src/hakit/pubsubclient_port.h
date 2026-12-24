@@ -12,6 +12,10 @@
 //   mqtt.setCallback([](char* t, uint8_t* p, unsigned int n) { mqttLink.onMessage(t, p, n); });
 //   hakit::esp::setTcpTimeout(sock, 2000);
 //
+// The callback may do nothing but call onMessage: the client has one buffer for both directions, so a
+// publish inside the callback overwrites the topic and payload being read, and goOffline() closes the
+// socket under loop(). The payload is NOT terminated: payload[length] is not yours to read or write.
+//
 // The state document goes through the client's packet buffer: call mqtt.setBufferSize() when
 // 7 + topic + document exceeds 256 bytes. Discovery is streamed and needs no buffer.
 
@@ -69,15 +73,21 @@ public:
 
     // mqttTimeoutS: how long the client waits for the broker's answer (CONNACK, the rest of a
     // packet). loop() can block that long when a packet arrives in pieces.
+    // host must outlive the client: PubSubClient 2.8.0 keeps the pointer (PubSubClient3 copies it).
     void begin(const char* host, uint16_t port, uint16_t mqttTimeoutS = kMqttTimeoutS) {
         mqtt_.setServer(host, port);
         mqtt_.setSocketTimeout(mqttTimeoutS);
     }
 
     // Blocks for the TCP connect and the CONNACK (bounded by the TCP timeout and kMqttTimeoutS).
+    // Without a client id nothing is attempted (state() stays Disconnected) and a will without a
+    // payload says "offline": with a null string PubSubClient3 3.3.2 fails every connect and
+    // PubSubClient 2.8.0 reads address 0. The CONNECT packet must fit the client's buffer.
     void startConnect(const ConnectOptions& options) {
+        if (options.clientId == nullptr) return;
         if (options.willTopic != nullptr) {
-            mqtt_.connect(options.clientId, options.user, options.password, options.willTopic, 1, true, options.willPayload);
+            mqtt_.connect(options.clientId, options.user, options.password, options.willTopic, 1, true,
+                          options.willPayload == nullptr ? "offline" : options.willPayload);
         } else {
             mqtt_.connect(options.clientId, options.user, options.password);
         }

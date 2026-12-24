@@ -21,11 +21,14 @@
 //   Command       parse command(), record the intent, publish the resulting <name>/state
 //   Disconnected  nothing mandatory
 //
-// Not thread-safe: onMessage*, poll and the publish functions run in one task.
+// Not thread-safe: onMessage*, poll, goOffline and the publish functions run in one task, from loop()
+// or setup(). Never from a Ticker, a timer callback, an asynchronous web handler or an interrupt.
 
 #include <stddef.h>
 #include <stdint.h>
 #include <string.h>
+
+#include <type_traits>
 
 #include "discovery.h"
 #include "discovery_schedule.h"
@@ -83,7 +86,8 @@ public:
     // networkUp: WiFi has an address; false drops the connection (Disconnected, the queued
     // commands are discarded, then the usual reconnect pause). mayBlock: false while an actuator moves or local controls
     // must stay responsive; then no connect and no announce is started (rule 9.1).
-    LinkEvent poll(uint32_t now, bool networkUp, bool mayBlock) {
+    // Do not ignore the result: a Command event is delivered once.
+    [[nodiscard]] LinkEvent poll(uint32_t now, bool networkUp, bool mayBlock) {
         if (failPending_) {                        // a blocking attempt failed: its pause starts now
             failPending_ = false;
             policy_.failed(now);
@@ -138,16 +142,19 @@ public:
     bool connected() const { return state_ == State::Connected; }
 
     // QoS 0. False when not connected or when the client refused the packet.
-    bool publish(const char* topic, const char* payload, bool retain = false) {
+    [[nodiscard]] bool publish(const char* topic, const char* payload, bool retain = false) {
         return publish(topic, reinterpret_cast<const uint8_t*>(payload), payload == nullptr ? 0 : strlen(payload), retain);
     }
-    bool publish(const char* topic, const uint8_t* payload, size_t length, bool retain) {
+    // publish(topic, text, length) does not compile: the length would be taken for "retain".
+    template <class T, typename std::enable_if<!std::is_same<T, bool>::value, int>::type = 0>
+    bool publish(const char* topic, const char* payload, T notABool) = delete;
+    [[nodiscard]] bool publish(const char* topic, const uint8_t* payload, size_t length, bool retain) {
         return state_ == State::Connected && port_.publish(topic, payload, length, retain);
     }
 
     // To connect.clientId + "/state", QoS 0, not retained. False if the document is not complete
     // (state.finish() was not called or did not fit) or the write failed.
-    bool publishState(const JsonState& state) {
+    [[nodiscard]] bool publishState(const JsonState& state) {
         char topic[kStateTopicSize];
         return state.ok() && stateTopic(topic) &&
                publish(topic, reinterpret_cast<const uint8_t*>(state.c_str()), state.length(), false);
@@ -155,14 +162,16 @@ public:
 
     // The same, but only when the port can take the packet without waiting (Port::canPublishNow).
     // False without sending anything otherwise: use these while an actuator moves and try again later.
-    bool publishIfIdle(const char* topic, const char* payload, bool retain = false) {
+    [[nodiscard]] bool publishIfIdle(const char* topic, const char* payload, bool retain = false) {
         return publishIfIdle(topic, reinterpret_cast<const uint8_t*>(payload), payload == nullptr ? 0 : strlen(payload), retain);
     }
-    bool publishIfIdle(const char* topic, const uint8_t* payload, size_t length, bool retain) {
+    template <class T, typename std::enable_if<!std::is_same<T, bool>::value, int>::type = 0>
+    bool publishIfIdle(const char* topic, const char* payload, T notABool) = delete;       // see publish
+    [[nodiscard]] bool publishIfIdle(const char* topic, const uint8_t* payload, size_t length, bool retain) {
         return state_ == State::Connected && port_.canPublishNow(publishPacketSize(topic, length)) &&
                port_.publish(topic, payload, length, retain);
     }
-    bool publishStateIfIdle(const JsonState& state) {
+    [[nodiscard]] bool publishStateIfIdle(const JsonState& state) {
         char topic[kStateTopicSize];
         return state.ok() && stateTopic(topic) &&
                publishIfIdle(topic, reinterpret_cast<const uint8_t*>(state.c_str()), state.length(), false);
