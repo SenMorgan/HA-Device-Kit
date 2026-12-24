@@ -26,6 +26,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Example firmware `examples/mains_minimal` with compile checks for ESP8266 and ESP32.
 - Experiments for a restored registry entry, hourly and sum statistics, a user-enabled
   diagnostic and the device's area across a migration.
+- Contract harness `hakit_contract`: contract loader (`expected.yaml` schema 1 with per-entity
+  `expire_after`, `removed:` tombstones and several contract folders), `lint` with waivers that
+  must each match a finding, twelve standard tests, `replay` for the testbed.
+- Docker testbed (`testbed/`): Home Assistant and Mosquitto on an internal network,
+  `prepare_copy.py` for a rehearsal on a copy of a configuration, and a probe that settled the
+  first-state question against a real broker (`docs/EXPERIMENTS.md`, b4).
+- CI: `ci.yml`, the reusable `device-ci.yml` (`contract_only`, `contract_dirs`, `pre_build`),
+  `tools/check_secrets.py`, `tools/check_version.py`, `tools/check_template.py`.
+- Project templates: `platformio.ini` with an `[override]` section that adds flags and feeds the
+  OTA password to the firmware and to `--auth` from one value, the override example, `.gitignore`,
+  the CI caller and the contract folder.
+- `docs/INTERFACES.md`, `docs/MIGRATION-CHECKLIST.md`, `CLAUDE.md`.
+- `SafeModeCounter::safeModeExpired`; `WifiSelector::giveUp`, `shouldRetryPreferred`,
+  `retryPreferred`; a third parameter of `PubSubClientPort::begin` for the MQTT timeout;
+  `FakeBroker::denyPublish`; a build-time check of the discovery payload's JSON shape.
 
 ### Changed
 
@@ -35,3 +50,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `docs/EXPERIMENTS.md` and `docs/RULES.md`: `def_ent_id` is applied again when a deleted registry
   entry is restored, so the overrides are permanent; the migration sequence is stricter.
 
+- A command received before the connection was lost, before `goOffline()` or before a new
+  announce is dropped instead of being executed later.
+- `saveBlob` returns false instead of overwriting an intact blob of another magic: one storage
+  holds one blob.
+- `PubSubClientPort` closes the socket after a failed publish or subscribe (the client leaves
+  half a packet on the wire).
+- `StateFilter`: a threshold of zero or less means "any difference", not "always due".
+- `publishIfIdle` is a compile error where the socket cannot report its free send buffer
+  (Arduino-ESP32 2.0.x) unless `HAKIT_ALLOW_BLOCKING_PUBLISH_IF_IDLE` is defined.
+- The fakes follow the real client and broker more closely: 1072 writable bytes, PubSubClient3
+  buffer behaviour by default, `connect()` while connected, oversized incoming packets dropped.

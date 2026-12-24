@@ -1,12 +1,32 @@
 # ha-device-kit
 
-Shared rules, firmware code, test fakes and contract tests for home-made Home Assistant devices
-(PlatformIO, MQTT device discovery). Work in progress: the contract-test package, the CI
-workflows and the project templates are not written yet.
+Shared rules, firmware code, test fakes, contract tests, CI and templates for home-made Home
+Assistant devices (PlatformIO, MQTT device discovery). Home Assistant 2026.12.2 or newer.
 
-- `docs/RULES.md`: the rule set every device follows.
-- `docs/EXPERIMENTS.md`: what Home Assistant really does, settled by tests against its core code,
-  including the sequence for moving a device to new unique ids without losing its history.
+| Document | What |
+|---|---|
+| `docs/RULES.md` | the rule set every device follows |
+| `docs/INTERFACES.md` | every public name of the kit, signatures only: the reference for a project |
+| `docs/EXPERIMENTS.md` | what Home Assistant really does, settled by tests against its core code and a real broker |
+| `docs/MIGRATION-CHECKLIST.md` | how a device adopts the kit and moves to new unique ids without losing its history |
+| `testbed/README.md` | the isolated Home Assistant for rehearsing a migration |
+
+## Adopting the kit
+
+1. Follow `docs/MIGRATION-CHECKLIST.md` from section 1.
+2. Copy `templates/platformio.ini`, `templates/platformio_override.ini.example`,
+   `templates/gitignore` (as `.gitignore`), `templates/ci.yml` (as `.github/workflows/ci.yml`) and
+   `templates/contract/`. The library line is
+
+   ```ini
+   lib_deps = https://github.com/SenMorgan/ha-device-kit.git#v1.0.0
+   ```
+
+   Pin an exact tag; move to a newer one only in the project's own next release.
+3. Copy `platformio_override.ini.example` to `platformio_override.ini` (git-ignored) and fill it
+   in. It only adds flags to the tracked ones; one `ota_password` value feeds the firmware and
+   the upload (`--host_port=41000` is always passed, so a firewall rule can name the port).
+4. Write the device on the kit: `examples/mains_minimal/` is the model.
 
 ## The library
 
@@ -37,8 +57,23 @@ pio run -e example_d1_mini -e example_esp32         # compile checks, nothing is
 pio run -e example_d1_mini_pubsubclient2 -e example_esp32_pubsubclient2
 
 docker build -t hakit-contract:dev contract         # Home Assistant core in a container
-docker run --rm -v "${PWD}:/work" -w /work hakit-contract:dev pytest contract/experiments
+docker run --rm -v "${PWD}:/work" -w /work hakit-contract:dev pytest contract/experiments contract/tests examples/mains_minimal/contract -q
+docker run --rm -v "${PWD}:/work" -w /work hakit-contract:dev python -m hakit_contract.lint examples/mains_minimal/contract
+
+python tools/check_secrets.py .                     # no credentials in tracked files
+python tools/check_version.py --tag v1.0.0 --kit    # the three version numbers agree
+python tools/check_template.py --show               # how the template resolves its override file
 ```
+
+## The contract harness
+
+A project keeps a folder `contract/` with `discovery.json` (written by its native golden test),
+`expected.yaml` (what Home Assistant must make of it) and a two-line `test_contract.py`. The
+standard tests announce the payload to real Home Assistant core code and check the entities,
+their metadata, state samples, availability, expiry, controls, events and removal; the lint
+checks the payload against the rule set. A rule that does not apply to a device is waived in
+`lint_waivers.yaml` with a reason, and a waiver that matches nothing fails. Schema and commands:
+`docs/INTERFACES.md`, section 4.
 
 Golden files (`*.json`) are compared byte by byte and kept with LF line ends; a file ends with
 one line feed. `HAKIT_UPDATE_GOLDEN=1` rewrites them, `HAKIT_PROJECT_DIR` sets the directory
@@ -64,6 +99,16 @@ relative paths start from (default: the working directory, which is the project 
   one-time reader is project code. On ESP32, flash settings are the project's business (NVS);
   `BufferStorage` over an `RTC_NOINIT_ATTR` array gives reset-surviving state.
 - **Never blocking while something moves.** `MqttLink::publishIfIdle()` sends only when the
-  socket can take the packet at once. This works on ESP8266; on Arduino-ESP32 2.0.x the socket
-  cannot tell and the call behaves like `publish()` (`PubSubClientPort::canTellWritable()`).
+  socket can take the packet at once. This works on ESP8266, for packets of up to 1072 bytes. On
+  Arduino-ESP32 2.0.x the socket cannot tell, and the call is a compile error unless the project
+  defines `HAKIT_ALLOW_BLOCKING_PUBLISH_IF_IDLE`.
+- **One storage, one blob.** A `Storage` (both of its slots) belongs to one magic number. A second
+  kind of data, and `SafeModeCounter`, need a storage of their own; `saveBlob` returns false
+  rather than overwrite an intact blob of another magic.
+- **A failed publish closes the connection.** The client libraries leave half a packet on the
+  wire, so the port closes the socket and `MqttLink` connects again after the usual pause.
+- **Commands do not survive a disconnect.** What was received before the connection was lost is
+  dropped; a non-idempotent command topic is also cleared on the broker at every connect, for
+  which the device's login needs write access to its own `/set` topics.
+- **One translation unit includes the discovery header**, otherwise the payload is stored twice.
 - **`link` is taken.** Do not name a global `link`: `unistd.h` declares a function of that name.
