@@ -39,6 +39,9 @@
  * Object-id override for a migration (rule 12.1): the object id is <device_id>_<key> unless the
  * project defines HA_OID_<key> WITH A LEADING COMMA before the payload is built:
  *   #define HA_OID_water_temperature , "pool_monitor_upper_water_temperature"
+ * An override is permanent: Home Assistant applies def_ent_id again whenever a deleted registry
+ * entry is restored, so removing the line in a later release renames the entity the next time
+ * the device is removed and announced again (docs/EXPERIMENTS.md, e9).
  * This also works for rssi, restart_reason and awake_ms. It deliberately does NOT work for uptime:
  * the entity changed its meaning (seconds -> boot time) and must not continue an old history
  * (docs/EXPERIMENTS.md, e6).

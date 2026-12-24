@@ -12,6 +12,7 @@ from __future__ import annotations
 import pytest
 
 from exp_common import (
+    published,
     AVAILABILITY_TOPIC, BASE_B, BASE_M, INVALID_DEVICE_LOG, RELAY, SAMPLE, STATE_TOPIC, TEMP,
     TOPIC, dumps, problems, with_cmp, with_root,
 )
@@ -96,7 +97,7 @@ async def test_a3c_placeholder_component_of_rule_6_9_is_accepted(ha_device_facto
     assert problems(caplog) == []
 
 
-async def test_a4_button_ignores_inherited_root_stat_t(ha_device_factory, caplog):
+async def test_a4_button_ignores_inherited_root_stat_t(ha_device_factory, mqtt_client_mock, caplog):
     config = with_cmp(BASE_M, "restart", {
         "p": "button", "uniq_id": "exp_device_restart", "def_ent_id": "button.exp_device_restart",
         "cmd_t": "exp-device/restart/set", "dev_cla": "restart", "ent_cat": "config",
@@ -108,10 +109,13 @@ async def test_a4_button_ignores_inherited_root_stat_t(ha_device_factory, caplog
     # A JSON state document must not disturb the button.
     await dev.publish(STATE_TOPIC, SAMPLE)
     assert dev.state("button.exp_device_restart") == "unknown"
+    # And it works: a press is published to its command topic, not retained.
+    await dev.hass.services.async_call("button", "press", {"entity_id": "button.exp_device_restart"}, blocking=True)
+    assert ("exp-device/restart/set", "PRESS", 0, False) in published(mqtt_client_mock)
     assert problems(caplog) == []
 
 
-async def test_a4b_event_and_cover_with_own_topics_coexist_with_root_stat_t(ha_device_factory, caplog):
+async def test_a4b_event_and_cover_with_own_topics_coexist_with_root_stat_t(ha_device_factory, mqtt_client_mock, caplog):
     config = with_cmp(BASE_M, "button_up", {
         "p": "event", "uniq_id": "exp_device_button_up", "def_ent_id": "event.exp_device_button_up",
         "stat_t": "exp-device/button_up/event", "evt_typ": ["press", "long_press"],
@@ -132,6 +136,12 @@ async def test_a4b_event_and_cover_with_own_topics_coexist_with_root_stat_t(ha_d
     assert dev.state("cover.exp_device_cover") == "open"
     assert dev.attributes("cover.exp_device_cover")["current_position"] == 40
     assert dev.attributes("event.exp_device_button_up")["event_type"] == "press"
+    # Commands go to the cover's own topics.
+    call = dev.hass.services.async_call
+    await call("cover", "close_cover", {"entity_id": "cover.exp_device_cover"}, blocking=True)
+    await call("cover", "set_cover_position", {"entity_id": "cover.exp_device_cover", "position": 30}, blocking=True)
+    assert ("exp-device/cover/set", "CLOSE", 0, False) in published(mqtt_client_mock)
+    assert ("exp-device/cover/position/set", "30", 0, False) in published(mqtt_client_mock)
     assert problems(caplog) == []
 
 

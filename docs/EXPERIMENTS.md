@@ -21,7 +21,7 @@ docker build --build-arg HA_VERSION=2026.12.2 -t hakit-contract:dev-2026.12.2 co
 docker run --rm -v "${PWD}:/work" -w /work hakit-contract:dev-2026.12.2 pytest contract/experiments -v
 ```
 
-Result on 2026-12-24: `77 passed` on each version, no warnings.
+Result on 2026-12-24: `83 passed` on each version, no warnings.
 
 ## Verdicts
 
@@ -32,20 +32,21 @@ Result on 2026-12-24: `77 passed` on each version, no warnings.
 | a4 | A button (and an event, a cover) coexists with the root `stat_t` | 6.4 | **TRUE** | `test_a4_*`, `test_a4b_*` |
 | a5 | A switch without its own `stat_t` inherits the shared JSON topic | 6.4 | **TRUE** | `test_a5_*` |
 | b | A change of any discovery field, even the version, makes every `exp_aft` sensor unavailable until the next state | 6.10 | **TRUE** | `test_b0_*` … `test_b3_*` |
-| b4 | Discovery immediately followed by the state leaves the value | 6.10 | **TRUE** for an update; **at risk** for the very first discovery | `test_b4_*`, `test_b4b_*`, `test_b5_*` |
+| b4 | Discovery immediately followed by the state leaves the value | 6.10 | **TRUE** for an update; for the very first discovery **not settled** (code-read only, to be run against a real Mosquitto in the Docker testbed) | `test_b4_*`, `test_b4b_*`, `test_b5_*` |
 | c | Uptime sent as seconds with `dev_cla: uptime` shows the boot time, no clock on the device | 8.2 | **TRUE** | `test_c1_*` … `test_c3_*`, `test_c7_*` |
 | c4 | Home Assistant names the uptime entity without `name` | 3.7 | **TRUE** ("Uptime") | `test_c4_*` |
 | c5 | A `null` uptime gives `unknown` | 4.2 | **FALSE** (previous value kept, warning logged) | `test_c5_*`, `test_c6_*` |
 | d | `null` in the JSON state gives `unknown` for that entity only | 4.2 | **TRUE** | `test_d1_*` … `test_d3_*` |
 | d4 | A missing key keeps the previous value | 4.2 | **TRUE**, and worse: it also keeps it from expiring | `test_d4_*`, `test_d4b_*` |
-| e1 | Remove the old device, announce new `uniq_id`s with `def_ent_id` = old entity id: id, history and statistics continue | 12.1 | **TRUE** | `test_e1_*`, `test_e1b_*`, `test_e4_*`, `test_e7_*` |
+| e1 | Remove the old device, announce new `uniq_id`s with `def_ent_id` = old entity id: id, history and statistics (5-minute, hourly, sums) continue | 12.1 | **TRUE** | `test_e1_*`, `test_e1b_*`, `test_e1c_*`, `test_e1d_*`, `test_e4_*`, `test_e7_*` |
 | e2 | Without the removal the new entity gets `_2` | 12.1 | **TRUE** | `test_e2_*`, `test_e2b_*`, `test_e2c_*` |
-| e3 | A customised entity id can be renamed back onto its history | 12.1 | **PARTLY** (works, but leaves a gap) | `test_e3_*`, `test_e3b_*`, `test_e3c_*` |
+| e3 | A customised entity id can be renamed back onto its history | 12.1 | **PARTLY** (works, but leaves a gap) | `test_e3_*`, `test_e3b_*` |
+| e3c | What the user had set comes back by itself | 12.1 | **PARTLY**: entity settings and a user-enabled diagnostic do not; the device's area and name do when `dev.ids` is unchanged | `test_e3c_*`, `test_e3d_*`, `test_e3e_*` |
 | e5 | `migrate_discovery` with unchanged `uniq_id`s keeps the registry entry | 12.1 | **TRUE**; a **trap** with new `uniq_id`s | `test_e5_*` … `test_e5e_*` |
 | e6 | A changed unit under a reused entity id is harmless | 12.1 | **PARTLY** | `test_e6_*` … `test_e6d_*` |
 | e7 | Deleting the device in Home Assistant clears the retained discovery topic | 12.2 | **TRUE** | `test_e7_*`, `test_e7b_*` |
 | e8 | Going back to the old firmware works | 12 | **TRUE** | `test_e8_*` |
-| e9 | `def_ent_id` counts only at first creation | 3.5 | **TRUE** | `test_e9_*` |
+| e9 | `def_ent_id` counts only at first creation | 3.5 | **PARTLY**: ignored while the registry entry exists, but applied again whenever a deleted entry is restored. The override must stay in the firmware for good | `test_e9_*`, `test_e9b_*`, `test_e9c_*` |
 
 ## a. Root keys of the device discovery payload
 
@@ -87,15 +88,18 @@ File: `contract/experiments/test_exp_b_expiry_reset.py`.
 - A changed discovery and the state document delivered back to back, with no pause: the new
   value is taken, for class M and class B (`test_b4`, `test_b5`).
 - The very first discovery of a device followed at once by a state (`test_b4b`): in the harness
-  the value is taken. But at that moment Home Assistant has not yet sent SUBSCRIBE for the new
-  state topic to the broker (observed: no subscribe call; the client debounces subscriptions).
-  On a real broker a QoS 0, non-retained state published right after the first discovery is
-  therefore not delivered. *The lost message itself was not run against a broker; it is
-  inferred from the observed missing SUBSCRIBE.*
+  the value is taken, but the harness injects messages behind the broker, so this says nothing
+  about a real one. *Code-read, not run:* Home Assistant asks the broker for the new state topic
+  only after it has processed the discovery, and it debounces SUBSCRIBE; a QoS 0, non-retained
+  state published right after the first discovery may therefore never be delivered. The mocked
+  client never acknowledges a SUBSCRIBE (in 40 s of test time the state topic is not even
+  requested), so nothing about subscriptions can be asserted in this harness. To be settled
+  against a real Mosquitto in the Docker testbed.
 - **Consequences:** rule 6.10 stands. Class M is covered by the 10 s delay between discovery
   and states. Class B: after a *changed* discovery the state in the same wake-up is safe; after
   the *first-ever* discovery (new device, or its entities were deleted in Home Assistant) the
-  values may appear only at the next wake-up. No extra sleep is needed in the firmware.
+  values may appear only at the next wake-up: a risk, not an observed fact. No extra sleep is
+  added to the firmware for it.
 
 **Test-method finding.** Home Assistant ignores a second message that carries the retain flag
 on a topic for which it already received a retained one (`test_b6`). A broker forwards a live
@@ -142,7 +146,10 @@ File: `contract/experiments/test_exp_d_null.py`.
 
 ## e. Migration to new unique ids
 
-File: `contract/experiments/test_exp_e_migration.py`, helpers in `exp_recorder.py`. Every test
+Files: `contract/experiments/test_exp_e_migration.py` and `test_exp_e2_review.py`, helpers in
+`exp_recorder.py`. All of it ran on synthetic devices in a test instance: before the first real
+device is migrated, the sequence below is rehearsed on a copy of the real configuration (the
+Docker testbed). Every test
 records three values with the old device, compiles their 5-minute statistics, switches over,
 records two values with the new device and compiles again. "History" is the recorder's state
 table, "statistics" the long-term statistics, "issues" what Developer tools > Statistics lists
@@ -152,12 +159,25 @@ How Home Assistant keys things, as the tests show it:
 
 - History and statistics belong to the **entity id**. Removing an entity deletes nothing in
   the recorder (`test_e1`).
-- The entity registry entry (name, icon, area, labels, enabled/hidden) belongs to the
-  **unique id**. A removed entry is kept as "deleted" and restored when the same unique id
-  comes back (`test_e8`, `test_e5e`).
+- The entity registry entry (name, icon, the entity's own area, labels, enabled/hidden) belongs
+  to the **unique id**. A removed entry is kept as "deleted" and restored when the same unique
+  id comes back (`test_e8`, `test_e5e`). A new unique id starts from the discovery payload: an
+  entity announced with `en: false` is disabled even if the old entity under that id was
+  enabled by the user (`test_e3d`).
+- The device registry entry (area, the name given by the user) belongs to the **device
+  identifier** (`dev.ids`). It is also kept as "deleted" and restored when the same identifier
+  is announced again; a new identifier starts empty (`test_e3e`). Device and entity registry
+  ids (the 32-character hex ids used by UI-built device triggers, conditions and actions) are
+  new in either case.
 - A free entity id is given to the first entity that asks for it through `def_ent_id`. A
   deleted entry does not reserve its id (`test_e1`). A taken id gives `_2` (`test_e2`).
-- `def_ent_id` is used only when the registry entry is created (`test_e9`).
+- `def_ent_id` is used when the registry entry is created **and whenever a deleted entry is
+  restored**; while the entry exists it is ignored (`test_e9`, `test_e9b`, `test_e9c`). So an
+  override is not a one-time migration aid: a release that drops it keeps the id only until
+  the device is next removed and announced again (deleted in the UI, an empty payload, a
+  rollback and return). Then the entity silently takes the default id, the recorder moves its
+  history along, and everything that referred to the old id is broken. **The `HA_OID_<key>`
+  overrides stay in the firmware permanently.**
 
 ### The cases
 
@@ -173,6 +193,10 @@ How Home Assistant keys things, as the tests show it:
 | Old id was **customised** by the user, new firmware uses the default `def_ent_id`, user renames afterwards | Works for the id and for everything recorded after the rename; the values recorded under the interim id stay orphaned, statistics have a gap of that length | `test_e3` |
 | Old id was customised, new firmware announces it as `def_ent_id` | Seamless, like `test_e1` | `test_e3b` |
 | Name, icon set by the user on the old entity | Not carried over to the new unique id | `test_e3c` |
+| Old diagnostic (RSSI) was enabled and recording; the new one is announced with `en: false` and the old id | The new entity takes the id but is disabled by the integration: no state, nothing recorded until the owner enables it | `test_e3d` |
+| Area and user-given name of the old **device** | Restored when the new payload uses the same `dev.ids`; not with a new identifier | `test_e3e` |
+| Hourly long-term statistics across the switch (12 periods before, 12 after) | Two hourly rows under the old id, the first unchanged, no issue | `test_e1c` |
+| A `total_increasing` sensor across the switch | The sum continues from the old entity's last value: 0, 10, 20, 30, 40; no issue | `test_e1d` |
 | `migrate_discovery` on legacy topics, then the device payload with the **same** `uniq_id` | Registry entry kept (same internal id, customised entity id, name); the final empty payload on the old topic is answered with a harmless "conflicting discovery message" warning | `test_e5` |
 | Device **already on device-based discovery**: `{"migrate_discovery": true}` on the old device topic, new device topic and new `dev.ids` with the **same** `uniq_id`, then empty old topic | Registry entry kept and moved to the new device; the old device disappears | `test_e5b` |
 | `migrate_discovery`, then **new** `uniq_id`s | Trap: the empty payload now only unloads the old entities. Their registry entries and the old device stay and hold the ids; the new entities get `_2` | `test_e5c` |
@@ -182,41 +206,87 @@ How Home Assistant keys things, as the tests show it:
 | Reused id, unit not convertible (`ppm` to `µg/m³`) | Statistics stop, issue `units_changed`, warning in the log | `test_e6b` |
 | Reused id, unit of the same device class (`Pa` to `hPa`) | Statistics continue, converted; no issue | `test_e6c` |
 | Reused id, state class dropped | Statistics stop, issue `state_class_removed` | `test_e6d` |
-| Back to the old firmware: remove the new device, old one announces again | Old registry entry restored with its id; history continues under the same id | `test_e8` |
-| A later release drops the `def_ent_id` override | Entity keeps its id, also after a reload of MQTT with the retained config replayed | `test_e9` |
+| Back to the old firmware: remove the new device, old one announces again | Old registry entry restored with its id; history and statistics continue under the same id, no issue | `test_e8` |
+| A later release drops the `def_ent_id` override, the entry still exists | Entity keeps its id, also after a reload of MQTT with the retained config replayed | `test_e9` |
+| The same, and later the device is removed and announced again | The restored entry takes the **default** id; the recorder moves the history to it; nothing is logged | `test_e9b` |
+| Removed and announced again with the override still in place | The restored entry keeps the old id and its history | `test_e9c` |
 
 ### The sequence for a migration
+
+The experiments ran on synthetic devices. **Rehearse the whole sequence once on a copy of the
+real configuration (the Docker testbed) before the first real device.**
 
 For one device, in this order:
 
 1. **Record** from Home Assistant: every entity id, unique id, unit, device class, state class,
    and every setting the user changed (customised entity ids, names, icons, areas, labels,
-   disabled or hidden entities). Record the old discovery topics. Take a full backup.
+   disabled, enabled or hidden entities; the device's area and name). Record the old discovery
+   topics. **Search automations, scripts and dashboards for `device_id:` and for 32-character
+   hex registry ids**: device and entity registry ids change even when the entity ids are
+   kept, so device triggers, conditions and actions built in the UI break and must be rebuilt
+   on entity ids. Take a full backup.
 2. **Build** the new firmware so that every entity that should keep its history announces its
    old object id as `def_ent_id` (`HA_OID_<key>`). A customised id is given the same way, from
-   the git-ignored override file. Give **no** override to an entity whose state class is
-   dropped, whose unit changes to one that cannot be converted, or whose meaning changes
-   (uptime seconds to boot time): let it start under its new default id. The contract test
-   asserts the resulting ids.
-3. **Remove the old device first.** Either delete it in Home Assistant (Settings > Devices &
+   the git-ignored override file. These overrides are **permanent**: they are applied again
+   every time a deleted registry entry is restored, so they are never removed in a later
+   release. Give **no** override to an entity whose state class is dropped, whose unit changes
+   to one that cannot be converted, or whose meaning changes (uptime seconds to boot time): let
+   it start under its new default id. The contract test asserts the resulting ids.
+3. **Make sure the old firmware cannot announce itself any more**: the device is powered off,
+   or it is in the middle of being flashed. An old firmware announces again on every broker
+   reconnect **and** whenever Home Assistant publishes `online` to `homeassistant/status`
+   (a restart of Home Assistant, a reload of the MQTT integration). If it does so after the
+   removal, the old device is created again and the new entities get `_2`. The same happens
+   when an OTA update fails after the removal and the old firmware boots again.
+4. **Remove the old device.** Either delete it in Home Assistant (Settings > Devices &
    services > MQTT > the device > Delete), which also clears its retained discovery topics, or
    publish an empty retained payload to each old discovery topic. Never publish
-   `migrate_discovery`.
-4. **Check** that the old entities are gone from Settings > Entities (no greyed-out leftovers)
-   and that the old firmware has not announced itself again. An old firmware may announce
-   on its next broker connect, so do steps 3 to 5 without a pause, or with the device powered off.
-5. **Start the new firmware** (power it, or finish the OTA upload now). Check every entity id
+   `migrate_discovery`. An empty payload published while Home Assistant is down or not
+   connected to the broker is never seen by it: the broker deletes the topic, Home Assistant
+   keeps the old entities.
+5. **Verify in the entity registry** (Settings > Entities, with disabled entities shown) that
+   the old entities are gone, no greyed-out leftovers, before the new firmware starts.
+6. **Start the new firmware** (power it, or let the upload finish). Check every entity id
    against `expected.yaml`: no `_2` anywhere.
-6. If a `_2` appeared: make sure the old device is really removed, then rename `<id>_2` to
+7. If a `_2` appeared: make sure the old device is really removed, then rename `<id>_2` to
    `<id>` in the entity settings. What was recorded in between stays behind under `_2`.
-7. **Check** the history graph and Developer tools > Statistics for two migrated entities: one
+8. **Check** the history graph and Developer tools > Statistics for two migrated entities: one
    continuous line, no issue listed.
-8. **Re-apply** the user settings recorded in step 1 (they belong to the old unique ids), and
-   assign the new device to its area.
-9. Clear the old retained state topics, then update automations, scripts and dashboards.
+9. **Re-apply** the entity settings recorded in step 1 (they belong to the old unique ids).
+   **Enable again every diagnostic entity that was enabled before** (RSSI is announced
+   disabled by default; until it is enabled nothing is recorded). Assign the new device to its
+   area and give it its name again, unless `dev.ids` is unchanged.
+10. Clear the old retained state topics, then update automations, scripts and dashboards.
 
 Way back, if needed: delete the new device, start the old firmware; the old entries come back
-with their ids and the history continues.
+with their ids and history and statistics continue.
+
+## What the firmware-side fakes do not model
+
+The host tests of the firmware (`src/hakit/testing/`) run against `FakeBroker` and
+`FakePubSubClient`. They are faithful for retained messages, wildcards, wills and message
+order, and they are not a broker:
+
+- **No keep-alive.** A device that silently disappears is noticed only when a test calls
+  `broker.disconnect(session, false)` or when the same client id connects again. How long a
+  real broker takes to publish the will (1.5 x keep-alive) can only be seen on hardware.
+- **Session take-over publishes the old session's will.** That is what MQTT 5 prescribes; for
+  MQTT 3.1.1 it depends on the broker. *Not verified against Mosquitto.* Either way the new
+  session publishes `online` afterwards, so the end state is the same.
+- **A `true` from publish means different things.** With PubSubClient it means "written to the
+  TCP stack". With a queueing client (espMqttClient, AsyncMqttClient) it means "accepted by the
+  outbox": the message can still be lost if the connection dies before it is sent. A port for
+  such a client reports the loss through its state, and the project publishes everything again
+  on `Connected` and `StatesDue` (rule 7.6 holds in this weaker form).
+- **`FakeSocket::availableForWrite()` is a number the test sets.** On ESP8266 the real call
+  returns the free TCP send buffer. On Arduino-ESP32 2.0.17 `WiFiClient` only inherits
+  `Print::availableForWrite()`, which always returns 0, so `PubSubClientPort::canPublishNow()`
+  answers "cannot tell" (true) there (read in the core source, seen at compile time).
+- **PubSubClient3 3.3.2 buffers a streamed publish** (*code-read, not run*): `write()` appends
+  to the client's packet buffer and sends it when it is full or at `endPublish()`. A state
+  document that fits the buffer leaves as one write; discovery leaves in buffer-sized pieces.
+  PubSubClient 2.8.0 writes every chunk to the socket at once and its `endPublish()` always
+  returns 1.
 
 ## Environment findings
 

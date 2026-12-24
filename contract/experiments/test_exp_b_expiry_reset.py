@@ -101,22 +101,22 @@ async def test_b4_discovery_then_state_without_waiting(dev):
     assert dev.state(TEMP) == "23.5"
 
 
-async def test_b4b_first_discovery_then_state_without_waiting(ha_device_factory, mqtt_client_mock):
+async def test_b4b_first_discovery_then_state_without_waiting(ha_device_factory):
     """The very first discovery and a state document in one burst.
 
-    In this harness the value is taken, because messages are injected behind the
-    broker. But Home Assistant has not yet asked the broker for the state topic at
-    that moment (it debounces SUBSCRIBE), so on a real broker a QoS 0, non-retained
-    state sent right after the FIRST discovery is not delivered. The second half is
-    an inference from the observed missing SUBSCRIBE, not a run against a broker.
+    In this harness the value is taken, because messages are injected behind the broker.
+    What a real broker does is NOT settled here: Home Assistant asks the broker for the state
+    topic only after it has processed the discovery (and it debounces SUBSCRIBE), so a QoS 0,
+    non-retained state sent right after the FIRST discovery may never be delivered. That is a
+    risk read from the code, not an observation: the mocked client never acknowledges a
+    SUBSCRIBE, so nothing about subscriptions can be asserted here. It is to be settled against
+    a real Mosquitto in the Docker testbed.
     """
     dev = await ha_device_factory(TOPIC, dumps(BASE_B), discover=False)
     dev.publish_nowait(TOPIC, dumps(BASE_B))
     dev.publish_nowait(STATE_TOPIC, sample(awake_ms=900))
     await dev.hass.async_block_till_done()
     assert dev.state(TEMP) == "22.4"
-    subscribed = [str(call.args[0]) for call in mqtt_client_mock.subscribe.call_args_list]
-    assert not any(STATE_TOPIC in topics for topics in subscribed)
 
 
 async def test_b5_class_b_sw_bump_then_state_in_one_wake_up(ha_device_factory):

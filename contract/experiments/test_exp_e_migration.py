@@ -255,7 +255,8 @@ async def test_e3b_customised_id_as_def_ent_id_is_seamless(
 async def test_e3c_user_settings_of_the_old_entity_do_not_carry_over(
     recorder_mock, hass, freezer, ha_device_factory
 ):
-    """Name, icon, area and labels belong to the registry entry of the old unique_id."""
+    """The settings of an ENTITY (name, icon, its own area, labels) belong to the registry entry
+    of the old unique_id. The area and name of the DEVICE are another matter: test_e3e."""
     old = await old_phase(hass, freezer, ha_device_factory)
     er.async_get(hass).async_update_entity(OLD_ID, name="My temperature", icon="mdi:fire")
     await old.remove()
@@ -512,8 +513,15 @@ async def test_e8_rollback_to_the_old_firmware_restores_the_old_entry_and_contin
     await at(hass, freezer, "12:25:30")
     await old.publish(OLD_STATE_TOPIC, "25")
 
+    await at(hass, freezer, "12:30:01")
+    await compile_statistics(hass, "12:25:00")
+
     assert entry(hass, OLD_ID).id == old_entry_id
     assert numbers(await history(hass, OLD_ID)) == [20, 21, 22, 23, 24, 25]
+    rows = await statistics(hass, OLD_ID)
+    assert means(rows)[:5] == OLD_MEANS + NEW_MEANS
+    assert len(rows) == 6 and 24.0 < rows[5]["mean"] <= 25.0     # one series, also after the way back
+    assert await statistics_issues(hass) == {}
     assert problems(caplog) == []
 
 
@@ -523,8 +531,9 @@ async def test_e8_rollback_to_the_old_firmware_restores_the_old_entry_and_contin
 async def test_e9_dropping_the_override_in_a_later_release_does_not_rename(
     hass, ha_device_factory, mqtt_client_mock, caplog
 ):
-    """Rule 3.5: def_ent_id counts only when the entity is first created. A later release
-    may delete its HA_OID_ lines; the entity keeps the id, also across a restart of MQTT."""
+    """While the registry entry exists, def_ent_id is not looked at again: a release without
+    the HA_OID_ line keeps the id, also across a restart of MQTT. But see test_e9b: the
+    override is applied again when a DELETED entry is restored, so it must stay for good."""
     from unittest.mock import Mock
 
     dev = await ha_device_factory(TOPIC, dumps(new_device()))

@@ -93,3 +93,8 @@ def problems(caplog: Any) -> list[str]:
         and record.name not in noise
         and "No ACK from MQTT server" not in record.getMessage()   # the mocked client never acks
     ]
+
+
+def published(mqtt_client_mock: Any) -> list[tuple[Any, ...]]:
+    """(topic, payload, qos, retain) of everything Home Assistant published, in order."""
+    return [tuple(call.args[:4]) for call in mqtt_client_mock.publish.call_args_list]
