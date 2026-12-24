@@ -96,7 +96,7 @@ public:
             if (port_.state() != PortState::Connected) {
                 state_ = State::Idle;
                 schedule_.reset();
-                inbox_.resetPartial();
+                inbox_.clear();                    // a command from before the loss is stale by the time we are back
                 haOnline_ = false;
                 policy_.failed(now);
                 return LinkEvent::Disconnected;
@@ -182,7 +182,7 @@ public:
         failPending_ = false;
         haOnline_ = false;
         schedule_.reset();
-        inbox_.resetPartial();
+        inbox_.clear();
     }
 
     // Allow connecting again after goOffline(); the first attempt is made at once.
@@ -224,6 +224,7 @@ private:
     // Steps 2-5 of the sequence. On failure the socket is closed and the pause starts.
     bool announce(uint32_t now) {
         state_ = State::Announcing;
+        inbox_.clear();                            // nothing received on an earlier connection is carried out now
         bool ok = true;
         for (uint8_t i = 0; ok && i < config_.clearCount; ++i) ok = port_.publish(config_.clearOnConnect[i], nullptr, 0, true);
         for (uint8_t i = 0; ok && i < config_.subscriptionCount; ++i) ok = port_.subscribe(config_.subscriptions[i]);

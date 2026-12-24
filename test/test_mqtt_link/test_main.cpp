@@ -405,6 +405,54 @@ void test_lost_connection_emits_disconnected_then_reconnects() {
     TEST_ASSERT_EQUAL(LinkEvent::Connected, r.seen[2].event);
 }
 
+// A command that arrived just before the connection died must not be carried out minutes later,
+// when the link is back: by then it is as stale as a retained one (rule 5.2).
+void test_command_received_before_a_disconnect_is_dropped() {
+    Rig r;
+    r.run(1000);
+    r.link.onMessage("dev/cover/set", reinterpret_cast<const uint8_t*>("OPEN"), 4);   // the client callback
+    r.mqtt.linkDown = true;                       // ... and the socket dies right behind it
+    TEST_ASSERT_EQUAL(LinkEvent::Disconnected, r.step());
+    r.mqtt.linkDown = false;
+    r.run(20000);
+    TEST_ASSERT_EQUAL(2, r.count(LinkEvent::Connected));
+    TEST_ASSERT_EQUAL(0, r.count(LinkEvent::Command));
+    r.broker.publishFrom("dev/relay/set", "ON");                  // a new command still works
+    r.run(100);
+    TEST_ASSERT_EQUAL(1, r.count(LinkEvent::Command));
+    TEST_ASSERT_EQUAL_STRING("ON", r.seen.back().payload.c_str());
+}
+
+void test_command_received_before_go_offline_is_dropped() {
+    Rig r;
+    r.run(1000);
+    r.link.onMessage("dev/cover/set", reinterpret_cast<const uint8_t*>("OPEN"), 4);
+    r.link.goOffline();
+    r.link.resume();
+    r.run(20000);
+    TEST_ASSERT_TRUE(r.link.connected());
+    TEST_ASSERT_EQUAL(0, r.count(LinkEvent::Command));
+}
+
+void test_half_received_command_does_not_survive_a_disconnect() {
+    Rig r;
+    r.run(1000);
+    r.link.onMessageChunk("dev/cover/set", reinterpret_cast<const uint8_t*>("OP"), 2, 0, 4);
+    r.mqtt.linkDown = true;
+    r.run(100);
+    r.mqtt.linkDown = false;
+    r.run(6000);
+    TEST_ASSERT_TRUE(r.link.connected());
+    r.link.onMessageChunk("dev/cover/set", reinterpret_cast<const uint8_t*>("EN"), 2, 2, 4);   // a stray tail
+    r.run(100);
+    TEST_ASSERT_EQUAL(0, r.count(LinkEvent::Command));
+    r.link.onMessageChunk("dev/cover/set", reinterpret_cast<const uint8_t*>("ST"), 2, 0, 4);
+    r.link.onMessageChunk("dev/cover/set", reinterpret_cast<const uint8_t*>("OP"), 2, 2, 4);
+    r.run(100);
+    TEST_ASSERT_EQUAL(1, r.count(LinkEvent::Command));
+    TEST_ASSERT_EQUAL_STRING("STOP", r.seen.back().payload.c_str());
+}
+
 void test_broker_restart_republishes_discovery_and_online() {
     Rig r;
     r.run(1000);
@@ -647,6 +695,9 @@ int main(int, char**) {
     RUN_TEST(test_failed_discovery_aborts_and_never_publishes_online);
     RUN_TEST(test_failed_clear_or_online_publish_aborts);
     RUN_TEST(test_lost_connection_emits_disconnected_then_reconnects);
+    RUN_TEST(test_command_received_before_a_disconnect_is_dropped);
+    RUN_TEST(test_command_received_before_go_offline_is_dropped);
+    RUN_TEST(test_half_received_command_does_not_survive_a_disconnect);
     RUN_TEST(test_broker_restart_republishes_discovery_and_online);
     RUN_TEST(test_go_offline_publishes_offline_and_stays_down);
     RUN_TEST(test_publish_state_is_not_retained_and_fails_when_disconnected);
