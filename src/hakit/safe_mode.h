@@ -10,15 +10,20 @@
 //   if (safeMode.begin(hakit::esp::restartReason(), millis())) { startWifiAndOtaOnly(); return; }
 //   // loop():
 //   safeMode.poll(millis());
+//   // loop() of safe mode: leave it after a while, or a device nobody updates stays dark for good.
+//   if (safeMode.safeModeExpired(millis(), 10 * 60000UL)) ESP.restart();   // "software" resets the count
 //
 // Rules:
 //  - "watchdog" and "exception" count as a crash; the count survives in RTC memory.
 //  - "power_on", "external", "software" (also the restart after an OTA update) and "deep_sleep"
 //    reset the count; so does a power cut (RTC memory is lost).
-//  - Any other reason ("brownout", "unknown") neither counts nor resets.
+//  - Any other reason ("brownout", "unknown", a null pointer) neither counts nor resets: a weak
+//    supply is not a firmware fault, but it must not hide the crashes around it either.
 //  - threshold crashes in a row -> safe mode. Outside safe mode, running for stableAfterMs
 //    resets the count (one RTC write). In safe mode the count stays, so the device remains
-//    reachable for an update until it is restarted cleanly.
+//    reachable for an update until it is restarted cleanly. safeModeExpired() tells the project
+//    when to do that; after the restart the firmware runs normally and has threshold crashes
+//    again before the next safe mode.
 
 #include <stdint.h>
 #include <string.h>
@@ -74,6 +79,10 @@ public:
         settled_ = true;
         safeMode_ = false;
     }
+
+    // In safe mode for afterMs or longer: time to restart and try the normal firmware again.
+    // Always false outside safe mode. Call it at least once per 49 days (any loop does).
+    bool safeModeExpired(uint32_t now, uint32_t afterMs) const { return safeMode_ && now - startedAt_ >= afterMs; }
 
     bool safeMode() const { return safeMode_; }
     uint8_t crashBoots() const { return count_; }      // crashes in a row, including this boot

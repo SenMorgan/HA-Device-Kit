@@ -143,6 +143,57 @@ void test_counter_saturates() {
     TEST_ASSERT_TRUE(boot(rtc, "exception"));
 }
 
+// Safe mode must end by itself: a device nobody updates would otherwise stay dark for good.
+// The project restarts when safeModeExpired() says so; "software" as the reason resets the count.
+void test_safe_mode_expires_and_a_software_restart_leaves_it() {
+    FakeRtc rtc;
+    boot(rtc, "power_on");
+    boot(rtc, "exception");
+    boot(rtc, "exception");
+    {
+        SafeModeCounter counter(rtc);
+        TEST_ASSERT_TRUE(counter.begin("exception", 1000));
+        TEST_ASSERT_FALSE(counter.safeModeExpired(1000, 600000));
+        TEST_ASSERT_FALSE(counter.safeModeExpired(600999, 600000));
+        TEST_ASSERT_TRUE(counter.safeModeExpired(601000, 600000));
+        TEST_ASSERT_TRUE(counter.safeMode());      // the decision to restart is the project's
+        TEST_ASSERT_EQUAL(3, counter.crashBoots());
+    }
+    uint8_t count = 9;
+    TEST_ASSERT_FALSE(boot(rtc, "software", 0, &count));   // ESP.restart()
+    TEST_ASSERT_EQUAL(0, count);
+    TEST_ASSERT_FALSE(boot(rtc, "exception", 0, &count));  // the bug is still there: three more crashes
+    TEST_ASSERT_EQUAL(1, count);
+}
+
+void test_safe_mode_expiry_is_false_outside_safe_mode_and_across_rollover() {
+    FakeRtc rtc;
+    SafeModeCounter normal(rtc);
+    normal.begin("power_on", 0);
+    TEST_ASSERT_FALSE(normal.safeModeExpired(4000000000u, 1000));
+    boot(rtc, "exception");
+    boot(rtc, "exception");
+    SafeModeCounter counter(rtc);
+    TEST_ASSERT_TRUE(counter.begin("exception", 0xFFFFFF00u));
+    TEST_ASSERT_FALSE(counter.safeModeExpired(0x00000010u, 600000));     // 272 ms later
+    TEST_ASSERT_TRUE(counter.safeModeExpired(0xFFFFFF00u + 600000u, 600000));
+}
+
+void test_brownout_and_unknown_neither_count_nor_reset() {
+    FakeRtc rtc;
+    uint8_t count = 0;
+    boot(rtc, "power_on");
+    boot(rtc, "exception");
+    boot(rtc, "brownout", 0, &count);
+    TEST_ASSERT_EQUAL(1, count);
+    boot(rtc, "unknown", 0, &count);
+    TEST_ASSERT_EQUAL(1, count);
+    boot(rtc, nullptr, 0, &count);
+    TEST_ASSERT_EQUAL(1, count);
+    boot(rtc, "exception", 0, &count);
+    TEST_ASSERT_EQUAL(2, count);
+}
+
 int main(int, char**) {
     UNITY_BEGIN();
     RUN_TEST(test_cold_boot_is_not_safe_mode);
@@ -153,5 +204,8 @@ int main(int, char**) {
     RUN_TEST(test_explicit_clear_and_custom_threshold);
     RUN_TEST(test_stable_run_writes_once_and_survives_rollover);
     RUN_TEST(test_counter_saturates);
+    RUN_TEST(test_safe_mode_expires_and_a_software_restart_leaves_it);
+    RUN_TEST(test_safe_mode_expiry_is_false_outside_safe_mode_and_across_rollover);
+    RUN_TEST(test_brownout_and_unknown_neither_count_nor_reset);
     return UNITY_END();
 }
