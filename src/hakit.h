@@ -19,5 +19,9 @@
 #include "hakit/inbox.h"
 #include "hakit/freshness_latch.h"
 #include "hakit/wifi_selector.h"
+#include "hakit/safe_mode.h"
+#include "hakit/mqtt_port.h"
+#include "hakit/pubsubclient_port.h"
+#include "hakit/mqtt_link.h"
 
 // Not included here: "hakit/discovery_macros.h" needs the project identity macros first.

@@ -24,6 +24,7 @@ public:
     void setTemperature(float celsius) { temperature_ = celsius; }
     void setRssi(int dbm) { rssi_ = dbm; }
     void setUptime(uint32_t seconds) { uptimeS_ = seconds; }
+    void setRestartReason(const char* token) { restartReason_ = token; }
 
     // Output to the hardware glue.
     bool relay() const { return relay_; }

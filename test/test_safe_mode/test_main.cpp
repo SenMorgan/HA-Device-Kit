@@ -1,0 +1,157 @@
+// Layer 1: the crash-boot counter behind safe mode (rule 9.7). Counter and decision only:
+// what safe mode does (WiFi + OTA and nothing else) is project code.
+
+#include <unity.h>
+
+#include <hakit/safe_mode.h>
+#include <hakit/testing/fake_storage.h>
+
+using hakit::SafeModeCounter;
+using hakit::testing::FakeRtc;
+
+namespace {
+// One boot: construct, begin, optionally run for a while.
+bool boot(FakeRtc& rtc, const char* reason, uint32_t runMs = 0, uint8_t* countOut = nullptr) {
+    SafeModeCounter counter(rtc);
+    const bool safe = counter.begin(reason, 0);
+    if (runMs > 0) counter.poll(runMs);
+    if (countOut != nullptr) *countOut = counter.crashBoots();
+    return safe;
+}
+}  // namespace
+
+void setUp() {}
+void tearDown() {}
+
+void test_cold_boot_is_not_safe_mode() {
+    FakeRtc rtc;                                   // garbage, like after power-on
+    SafeModeCounter counter(rtc);
+    TEST_ASSERT_FALSE(counter.begin("power_on", 0));
+    TEST_ASSERT_FALSE(counter.safeMode());
+    TEST_ASSERT_EQUAL(0, counter.crashBoots());
+}
+
+void test_three_crashes_in_a_row_enter_safe_mode() {
+    FakeRtc rtc;
+    TEST_ASSERT_FALSE(boot(rtc, "power_on"));
+    TEST_ASSERT_FALSE(boot(rtc, "exception"));
+    TEST_ASSERT_FALSE(boot(rtc, "watchdog"));
+    uint8_t count = 0;
+    TEST_ASSERT_TRUE(boot(rtc, "exception", 0, &count));
+    TEST_ASSERT_EQUAL(3, count);
+    TEST_ASSERT_TRUE(boot(rtc, "watchdog"));       // and it stays there while it keeps crashing
+}
+
+void test_stable_run_clears_the_counter() {
+    FakeRtc rtc;
+    boot(rtc, "power_on");
+    boot(rtc, "exception");
+    uint8_t count = 0;
+    boot(rtc, "exception", 59999, &count);         // not long enough
+    TEST_ASSERT_EQUAL(2, count);
+    TEST_ASSERT_TRUE(boot(rtc, "exception", 60000, &count));   // third crash: safe mode ...
+    TEST_ASSERT_EQUAL(3, count);                               // ... where a long run clears nothing
+    TEST_ASSERT_TRUE(boot(rtc, "exception"));
+
+    FakeRtc other;
+    boot(other, "exception");
+    boot(other, "exception", 60000, &count);       // two crashes, then a stable minute
+    TEST_ASSERT_EQUAL(0, count);
+    TEST_ASSERT_FALSE(boot(other, "exception", 0, &count));
+    TEST_ASSERT_EQUAL(1, count);
+}
+
+void test_clean_restart_reasons_reset_the_counter() {
+    const char* const clean[] = {"power_on", "external", "software", "deep_sleep"};
+    for (const char* reason : clean) {
+        FakeRtc rtc;
+        boot(rtc, "exception");
+        boot(rtc, "exception");
+        boot(rtc, "exception");
+        uint8_t count = 9;
+        TEST_ASSERT_FALSE(boot(rtc, reason, 0, &count));        // e.g. the restart after an OTA update
+        TEST_ASSERT_EQUAL(0, count);
+    }
+    // Unknown and brownout neither count nor clear.
+    FakeRtc rtc;
+    boot(rtc, "exception");
+    boot(rtc, "exception");
+    uint8_t count = 0;
+    TEST_ASSERT_FALSE(boot(rtc, "brownout", 0, &count));
+    TEST_ASSERT_EQUAL(2, count);
+    TEST_ASSERT_FALSE(boot(rtc, "unknown", 0, &count));
+    TEST_ASSERT_FALSE(boot(rtc, nullptr, 0, &count));
+    TEST_ASSERT_EQUAL(2, count);
+    TEST_ASSERT_TRUE(boot(rtc, "watchdog"));
+}
+
+void test_power_loss_leaves_safe_mode() {
+    FakeRtc rtc;
+    boot(rtc, "exception");
+    boot(rtc, "exception");
+    TEST_ASSERT_TRUE(boot(rtc, "exception"));
+    rtc.powerLoss();
+    TEST_ASSERT_FALSE(boot(rtc, "exception"));     // even with a wrong reason: the counter is gone
+}
+
+void test_explicit_clear_and_custom_threshold() {
+    FakeRtc rtc;
+    {
+        SafeModeCounter counter(rtc, 2);
+        TEST_ASSERT_FALSE(counter.begin("exception", 0));
+    }
+    {
+        SafeModeCounter counter(rtc, 2);
+        TEST_ASSERT_TRUE(counter.begin("exception", 0));
+        counter.clear();                           // e.g. the owner pressed a button
+        TEST_ASSERT_FALSE(counter.safeMode());
+        TEST_ASSERT_EQUAL(0, counter.crashBoots());
+    }
+    SafeModeCounter counter(rtc, 2);
+    TEST_ASSERT_FALSE(counter.begin("exception", 0));
+    TEST_ASSERT_EQUAL(1, counter.crashBoots());
+}
+
+void test_stable_run_writes_once_and_survives_rollover() {
+    FakeRtc rtc;
+    boot(rtc, "exception");
+    SafeModeCounter counter(rtc);
+    counter.begin("exception", 0xFFFFF000u);
+    const int writes = rtc.writeCount;
+    counter.poll(0xFFFFFFFFu);
+    counter.poll(55903);
+    TEST_ASSERT_EQUAL(2, counter.crashBoots());
+    counter.poll(55904);                           // 60 s after begin
+    TEST_ASSERT_EQUAL(0, counter.crashBoots());
+    TEST_ASSERT_EQUAL(writes + 1, rtc.writeCount);
+    for (uint32_t t = 60000; t < 70000; t += 100) counter.poll(t);
+    TEST_ASSERT_EQUAL(writes + 1, rtc.writeCount);
+    // Without a crash history nothing is written at all.
+    FakeRtc clean;
+    SafeModeCounter quiet(clean);
+    quiet.begin("power_on", 0);
+    const int before = clean.writeCount;
+    quiet.poll(100000);
+    TEST_ASSERT_EQUAL(before, clean.writeCount);
+}
+
+void test_counter_saturates() {
+    FakeRtc rtc;
+    uint8_t count = 0;
+    for (int i = 0; i < 300; ++i) boot(rtc, "exception", 0, &count);
+    TEST_ASSERT_EQUAL(255, count);
+    TEST_ASSERT_TRUE(boot(rtc, "exception"));
+}
+
+int main(int, char**) {
+    UNITY_BEGIN();
+    RUN_TEST(test_cold_boot_is_not_safe_mode);
+    RUN_TEST(test_three_crashes_in_a_row_enter_safe_mode);
+    RUN_TEST(test_stable_run_clears_the_counter);
+    RUN_TEST(test_clean_restart_reasons_reset_the_counter);
+    RUN_TEST(test_power_loss_leaves_safe_mode);
+    RUN_TEST(test_explicit_clear_and_custom_threshold);
+    RUN_TEST(test_stable_run_writes_once_and_survives_rollover);
+    RUN_TEST(test_counter_saturates);
+    return UNITY_END();
+}

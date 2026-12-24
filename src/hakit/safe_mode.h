@@ -1,0 +1,103 @@
+#pragma once
+
+// Safe mode (rule 9.7): after several restarts in a row that were caused by a crash, the firmware
+// should start only WiFi and OTA, so that a broken build can still be replaced.
+// This class is the counter and the decision. What safe mode does is project code.
+//
+//   hakit::esp::RtcStorage rtc(hakit::esp::kRtcFirstFreeBlock, 20);   // 16 bytes header + 4
+//   hakit::SafeModeCounter safeMode(rtc);
+//   // setup(), before anything that can crash:
+//   if (safeMode.begin(hakit::esp::restartReason(), millis())) { startWifiAndOtaOnly(); return; }
+//   // loop():
+//   safeMode.poll(millis());
+//
+// Rules:
+//  - "watchdog" and "exception" count as a crash; the count survives in RTC memory.
+//  - "power_on", "external", "software" (also the restart after an OTA update) and "deep_sleep"
+//    reset the count; so does a power cut (RTC memory is lost).
+//  - Any other reason ("brownout", "unknown") neither counts nor resets.
+//  - threshold crashes in a row -> safe mode. Outside safe mode, running for stableAfterMs
+//    resets the count (one RTC write). In safe mode the count stays, so the device remains
+//    reachable for an update until it is restarted cleanly.
+
+#include <stdint.h>
+#include <string.h>
+
+#include "persist.h"
+
+namespace hakit {
+
+class SafeModeCounter {
+public:
+    static constexpr uint32_t kMagic = 0x534D4331;     // "SMC1"
+    static constexpr uint16_t kVersion = 1;
+    static constexpr size_t kStorageBytes = 20;        // what the storage slot must hold
+
+    // storage: one slot of reset-surviving memory with at least kStorageBytes.
+    explicit SafeModeCounter(Storage& storage, uint8_t threshold = 3, uint32_t stableAfterMs = 60000)
+        : storage_(storage), threshold_(threshold == 0 ? 1 : threshold), stableAfterMs_(stableAfterMs) {}
+
+    // Once per boot, before anything that can crash. restartReason: a token of restart_reason.h.
+    // Returns true when the device must enter safe mode.
+    bool begin(const char* restartReason, uint32_t now) {
+        Record record = {0, {0, 0, 0}};
+        const bool valid = loadBlob(storage_, kMagic, kVersion, record) == LoadResult::Ok;
+        const uint8_t before = valid ? record.count : 0;
+        count_ = before;
+        if (is(restartReason, "watchdog") || is(restartReason, "exception")) {
+            if (count_ < 255) ++count_;
+        } else if (is(restartReason, "power_on") || is(restartReason, "external") || is(restartReason, "software") ||
+                   is(restartReason, "deep_sleep")) {
+            count_ = 0;
+        }
+        if (count_ != before) store();
+        startedAt_ = now;
+        settled_ = count_ == 0;
+        safeMode_ = count_ >= threshold_;
+        return safeMode_;
+    }
+
+    // Call regularly. After stableAfterMs outside safe mode the crash count is reset, once.
+    void poll(uint32_t now) {
+        if (settled_ || safeMode_ || now - startedAt_ < stableAfterMs_) return;
+        settled_ = true;
+        count_ = 0;
+        store();
+    }
+
+    // Leaves safe mode and forgets the crashes (e.g. on a button press).
+    void clear() {
+        if (count_ != 0) {
+            count_ = 0;
+            store();
+        }
+        settled_ = true;
+        safeMode_ = false;
+    }
+
+    bool safeMode() const { return safeMode_; }
+    uint8_t crashBoots() const { return count_; }      // crashes in a row, including this boot
+
+private:
+    struct Record {
+        uint8_t count;
+        uint8_t reserved[3];
+    };
+
+    static bool is(const char* reason, const char* token) { return reason != nullptr && strcmp(reason, token) == 0; }
+
+    void store() {
+        const Record record = {count_, {0, 0, 0}};
+        saveBlob(storage_, kMagic, kVersion, record);  // a failed write only loses the count
+    }
+
+    Storage& storage_;
+    uint8_t threshold_;
+    uint32_t stableAfterMs_;
+    uint32_t startedAt_ = 0;
+    uint8_t count_ = 0;
+    bool settled_ = true;
+    bool safeMode_ = false;
+};
+
+}  // namespace hakit

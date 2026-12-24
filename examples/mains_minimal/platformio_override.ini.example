@@ -1,0 +1,13 @@
+; The settings this example needs. A project keeps them in platformio_override.ini, which git
+; ignores; the tracked platformio.ini never holds real values. How the tracked file picks the
+; override up is defined once in the kit's templates/ directory.
+; The broker login of a device is its slug (rule 10.8), so only the password is set here.
+
+[override]
+build_flags =
+    '-DWIFI_SSID="***"'
+    '-DWIFI_PASSWORD="***"'
+    '-DMQTT_HOST="***"'
+    -DMQTT_PORT=1883
+    '-DMQTT_PASSWORD="***"'
+    '-DOTA_PASSWORD="***"'

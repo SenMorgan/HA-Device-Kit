@@ -6,10 +6,10 @@
 //   WiFiClient sock;
 //   PubSubClient mqtt(sock);
 //   hakit::PubSubClientPort<PubSubClient, WiFiClient> port(mqtt, sock);
-//   hakit::MqttLink<decltype(port)> link(port, config);
+//   hakit::MqttLink<decltype(port)> mqttLink(port, config);   // not "link": unistd.h has a function of that name
 //   // setup():
 //   port.begin(MQTT_HOST, MQTT_PORT);
-//   mqtt.setCallback([](char* t, uint8_t* p, unsigned int n) { link.onMessage(t, p, n); });
+//   mqtt.setCallback([](char* t, uint8_t* p, unsigned int n) { mqttLink.onMessage(t, p, n); });
 //   hakit::esp::setTcpTimeout(sock, 2000);
 //
 // The state document goes through the client's packet buffer: call mqtt.setBufferSize() when
@@ -23,27 +23,16 @@
 
 namespace hakit {
 
-namespace detail {
-// Sock::availableForWrite() where the socket class has one (ESP8266 WiFiClient, the fake) ...
-template <class Sock>
-auto socketCanTake(Sock& sock, size_t bytes, int) -> decltype(sock.availableForWrite(), bool()) {
-    return static_cast<size_t>(sock.availableForWrite()) >= bytes;
-}
-// ... and "cannot tell" where it has none.
-template <class Sock>
-bool socketCanTake(Sock&, size_t, long) {
-    return true;
-}
-template <class Sock>
-auto socketReportsWritable(Sock& sock, int) -> decltype(sock.availableForWrite(), bool()) {
-    return true;
-}
-template <class Sock>
-bool socketReportsWritable(Sock&, long) {
-    return false;
-}
-}  // namespace detail
-
+// Whether the socket class can say how much it takes without blocking.
+//  - ESP8266 WiFiClient::availableForWrite() returns the free TCP send buffer: usable.
+//  - Arduino-ESP32 2.0.x WiFiClient inherits Print::availableForWrite(), which always returns 0:
+//    not usable. There canPublishNow() answers true ("cannot tell") and canTellWritable() false.
+//  - On the host the fake socket is asked.
+#if defined(ARDUINO) && !defined(ESP8266)
+#define HAKIT_SOCKET_REPORTS_WRITABLE 0
+#else
+#define HAKIT_SOCKET_REPORTS_WRITABLE 1
+#endif
 template <class Client, class Sock>
 class PubSubClientPort {
 public:
@@ -78,11 +67,18 @@ public:
     bool publishDiscovery(const DiscoverySource& source) { return hakit::publishDiscovery(mqtt_, sock_, source); }
 
     // True when the socket's send buffer has room for the packet, so a publish returns at once.
-    // On a socket class without availableForWrite() this is always true: see canTellWritable().
-    bool canPublishNow(size_t bytes) { return detail::socketCanTake(sock_, bytes, 0); }
+    // Where the socket cannot tell (see above) this is always true: check canTellWritable().
+    bool canPublishNow(size_t bytes) {
+#if HAKIT_SOCKET_REPORTS_WRITABLE
+        return static_cast<size_t>(sock_.availableForWrite()) >= bytes;
+#else
+        (void)bytes;
+        return true;
+#endif
+    }
 
     // False: canPublishNow() cannot be answered on this platform and always says true.
-    bool canTellWritable() { return detail::socketReportsWritable(sock_, 0); }
+    static constexpr bool canTellWritable() { return HAKIT_SOCKET_REPORTS_WRITABLE != 0; }
 
     void abort() { sock_.stop(); }
     void disconnect() { mqtt_.disconnect(); }
