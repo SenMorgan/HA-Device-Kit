@@ -1,0 +1,57 @@
+# What Home Assistant must make of discovery.json. Schema: docs/INTERFACES.md of ha-device-kit.
+# discovery.json next to this file is written by the native test:
+#   HAKIT_UPDATE_GOLDEN=1 pio test -e native -f test_discovery
+kit_contract: 1
+device_class: M                 # M mains | B battery | E event-driven
+slug: my-device
+device_id: my_device
+expire_after: 900               # default for every sensor and binary_sensor; omit on class E without expiry
+device: {name: My Device, manufacturer: Maker, model: Board}
+migrated_object_ids: {}         # key -> object id, one line per HA_OID_<key> override
+removed: []                     # keys of HA_REMOVED(...) tombstones
+entities:                       # the complete set of sensors and binary sensors; anything else is a failure
+  sensor.my_device_rssi:
+    key: rssi
+    device_class: signal_strength
+    unit: dBm
+    state_class: measurement
+    category: diagnostic
+    enabled: false
+  sensor.my_device_restart_reason:
+    key: restart_reason
+    device_class: enum
+    category: diagnostic
+    friendly_name: My Device Restart reason
+  sensor.my_device_uptime:
+    key: uptime
+    device_class: uptime
+    category: diagnostic
+    friendly_name: My Device Uptime
+  sensor.my_device_temperature:
+    key: temperature
+    device_class: temperature   # null when absent
+    unit: "°C"
+    state_class: measurement
+    category: null              # null | diagnostic | config
+    enabled: true
+    friendly_name: My Device Temperature
+    # expire_after: none        # per entity: a number of seconds, or none
+state_samples:                  # complete state documents; the first one is also used for the null test
+  - payload: '{"rssi":-61,"restart_reason":"power_on","uptime":86400,"temperature":22.4}'
+    expect:
+      sensor.my_device_restart_reason: power_on
+      sensor.my_device_temperature: "22.4"
+  - payload: '{"rssi":-61,"restart_reason":"power_on","uptime":86460,"temperature":null}'
+    expect:
+      sensor.my_device_temperature: unknown
+controls: {}
+#  switch.my_device_relay:
+#    key: relay
+#    friendly_name: My Device Relay
+#    states: [{payload: "ON", expect: "on"}, {payload: "OFF", expect: "off"}]
+#    commands:
+#      - {service: switch.turn_on, data: {}, expect_payload: "ON"}
+events: {}
+#  event.my_device_button:
+#    key: button
+#    samples: [{payload: '{"event_type":"press"}', expect_event_type: press}]

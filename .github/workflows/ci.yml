@@ -1,0 +1,75 @@
+# The kit's own checks: layers 1-3 (docs/RULES.md, rule 11.3) and the repository checks.
+name: ci
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  native:
+    name: Host tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.13"
+      - run: pip install platformio==6.2.0
+      - run: pio test -e native
+
+  compile:
+    name: Compile the example
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.13"
+      - run: pip install platformio==6.2.0
+      - run: pio run -e example_d1_mini -e example_esp32 -e example_d1_mini_pubsubclient2 -e example_esp32_pubsubclient2
+      - name: The project template resolves its override as documented
+        run: python tools/check_template.py
+
+  contract:
+    name: Home Assistant ${{ matrix.ha }}
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        ha: ["2026.12.2", "2026.12.3"]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.14"
+      - run: sh contract/install_ha.sh "${{ matrix.ha }}"
+      - run: pip install --no-deps ./contract && pip check
+      - run: python -m hakit_contract.lint examples/mains_minimal/contract
+      - run: pytest contract/experiments contract/tests examples/mains_minimal/contract -q
+
+  checks:
+    name: Repository checks
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.13"
+      - run: python tools/check_secrets.py .
+      - name: The discovery macros are valid C
+        run: >
+          gcc -std=c11 -fsyntax-only -x c
+          -DHAKIT_SLUG="\"a-b\"" -DHAKIT_DEVICE_ID="\"a_b\"" -DHAKIT_DEVICE_CLASS="'E'"
+          -DHAKIT_FW_VERSION="\"1\"" -DHAKIT_REPO_URL="\"u\"" src/hakit/discovery_macros.h
+      - name: The tag equals the version in the sources
+        if: startsWith(github.ref, 'refs/tags/v')
+        run: python tools/check_version.py --tag "$GITHUB_REF" --kit

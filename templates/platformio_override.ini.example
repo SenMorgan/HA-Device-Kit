@@ -1,0 +1,30 @@
+; Copy to platformio_override.ini (git-ignored) and replace every ***.
+; This file as it is must build: CI copies it unchanged.
+;
+; Values must not contain spaces, quotes, backslashes, "$", ";" or "#": they pass through
+; PlatformIO's interpolation, a command line and a C string. Letters, digits, "-", "_" and "."
+; are safe.
+;
+; The broker login of a device is its slug (rule 10.8); the firmware uses HAKIT_SLUG unless
+; MQTT_USER is added below. Only the password is personal.
+
+[override]
+; One value for both the firmware (OTA_PASSWORD) and the upload (--auth).
+ota_password = ***
+; Where "pio run -e <env>_ota -t upload" finds the device: <slug>.local or its address.
+ota_host = my-device.local
+
+build_flags =
+    '-DWIFI_SSID="***"'
+    '-DWIFI_PASSWORD="***"'
+    '-DMQTT_HOST="***"'
+    -DMQTT_PORT=1883
+    '-DMQTT_PASSWORD="***"'
+; Optional (rule 10.5): a second network.
+;    '-DWIFI_SSID_2="***"'
+;    '-DWIFI_PASSWORD_2="***"'
+; Optional (rule 3.6): a second unit of the same device.
+;    '-DHAKIT_SLUG="<slug>-bedroom"'
+;    '-DHAKIT_DEVICE_ID="<slug_in_snake_case>_bedroom"'
+; Optional (rule 12.1): an entity id the owner had customised. Mind the leading comma.
+;    '-DHA_OID_temperature=,"living_room_temperature"'

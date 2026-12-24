@@ -1,0 +1,137 @@
+# Reusable workflow for a device project that uses ha-device-kit. In the project:
+#
+#   jobs:
+#     device:
+#       uses: SenMorgan/ha-device-kit/.github/workflows/device-ci.yml@v1.0.0
+#       with:
+#         firmware_envs: d1_mini
+#
+# A project without PlatformIO (the doorbell) sets contract_only: true and needs no firmware_envs.
+name: device-ci
+
+on:
+  workflow_call:
+    inputs:
+      firmware_envs:
+        description: PlatformIO environments to compile, separated by spaces. Not needed with contract_only.
+        type: string
+        default: ""
+      contract_only:
+        description: Skip the PlatformIO job (no compile, no host tests). For projects that are not PlatformIO projects.
+        type: boolean
+        default: false
+      contract_dirs:
+        description: Every folder that holds an expected.yaml, separated by spaces. Each one is linted.
+        type: string
+        default: contract
+      contract_tests:
+        description: The folder pytest runs. Its test file also covers the contract folders directly below it.
+        type: string
+        default: contract
+      pre_build:
+        description: >
+          A shell command run in the project root before PlatformIO, after platformio_override.ini
+          has been copied from its example. For stand-in files a build needs, e.g.
+          "cp include/secrets.h.example include/secrets.h".
+        type: string
+        default: ""
+      kit_ref:
+        description: Tag of ha-device-kit for the contract harness and the checks. Keep it equal to the tag after "@" in "uses".
+        type: string
+        default: v1.0.0
+      ha_versions:
+        description: JSON list of Home Assistant versions; each needs contract/requirements-ha-<version>.txt in the kit.
+        type: string
+        default: '["2026.12.2","2026.12.3"]'
+      version_file:
+        description: File that holds the firmware version define, checked against the tag on a release.
+        type: string
+        default: lib/defs/def.h
+      version_define:
+        type: string
+        default: HAKIT_FW_VERSION
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Compile and host tests
+    if: ${{ !inputs.contract_only }}
+    runs-on: ubuntu-latest
+    env:
+      FIRMWARE_ENVS: ${{ inputs.firmware_envs }}
+      PRE_BUILD: ${{ inputs.pre_build }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.13"
+      - run: pip install platformio==6.2.0
+      - name: Placeholder settings
+        run: cp platformio_override.ini.example platformio_override.ini
+      - name: Project preparation
+        if: ${{ inputs.pre_build != '' }}
+        run: bash -euo pipefail -c "$PRE_BUILD"
+      - name: Compile
+        run: |
+          if [ -z "$FIRMWARE_ENVS" ]; then
+            echo "::error::firmware_envs is empty; set it, or set contract_only: true"; exit 1
+          fi
+          for environment in $FIRMWARE_ENVS; do
+            pio run -e "$environment"
+          done
+      - name: Host tests (layers 1 and 2)
+        run: pio test -e native
+
+  contract:
+    name: Home Assistant ${{ matrix.ha }}
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        ha: ${{ fromJSON(inputs.ha_versions) }}
+    env:
+      CONTRACT_DIRS: ${{ inputs.contract_dirs }}
+      CONTRACT_TESTS: ${{ inputs.contract_tests }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: SenMorgan/ha-device-kit
+          ref: ${{ inputs.kit_ref }}
+          path: .ha-device-kit
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.14"
+      - run: sh .ha-device-kit/contract/install_ha.sh "${{ matrix.ha }}"
+      - run: pip install --no-deps ./.ha-device-kit/contract && pip check
+      - name: Lint (rules of docs/RULES.md)
+        # The list is split on spaces on purpose.
+        run: |
+          # shellcheck disable=SC2086
+          python -m hakit_contract.lint $CONTRACT_DIRS
+      - name: Contract tests (layer 3)
+        run: pytest "$CONTRACT_TESTS" -q
+
+  checks:
+    name: Repository checks
+    runs-on: ubuntu-latest
+    env:
+      VERSION_FILE: ${{ inputs.version_file }}
+      VERSION_DEFINE: ${{ inputs.version_define }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: SenMorgan/ha-device-kit
+          ref: ${{ inputs.kit_ref }}
+          path: .ha-device-kit
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.13"
+      - name: No credentials in tracked files
+        run: python .ha-device-kit/tools/check_secrets.py .
+      - name: The tag equals the firmware version
+        if: startsWith(github.ref, 'refs/tags/v')
+        run: python .ha-device-kit/tools/check_version.py --tag "$GITHUB_REF" --define "$VERSION_DEFINE" --file "$VERSION_FILE"
