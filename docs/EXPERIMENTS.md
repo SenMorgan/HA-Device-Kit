@@ -32,7 +32,7 @@ Result on 2026-12-24: `83 passed` on each version, no warnings.
 | a4 | A button (and an event, a cover) coexists with the root `stat_t` | 6.4 | **TRUE** | `test_a4_*`, `test_a4b_*` |
 | a5 | A switch without its own `stat_t` inherits the shared JSON topic | 6.4 | **TRUE** | `test_a5_*` |
 | b | A change of any discovery field, even the version, makes every `exp_aft` sensor unavailable until the next state | 6.10 | **TRUE** | `test_b0_*` … `test_b3_*` |
-| b4 | Discovery immediately followed by the state leaves the value | 6.10 | **TRUE** for an update; for the very first discovery **not settled** (code-read only, to be run against a real Mosquitto in the Docker testbed) | `test_b4_*`, `test_b4b_*`, `test_b5_*` |
+| b4 | Discovery immediately followed by the state leaves the value | 6.10 | **TRUE** for an update. **FALSE** for the very first discovery: on a real Mosquitto the state is lost when it follows within 100 ms (Home Assistant running normally) or within 500 ms (Home Assistant just started); it was always taken from 200 ms and from 750 ms respectively. **1 s is safe in both cases.** | `test_b4_*`, `test_b4b_*`, `test_b5_*`; `testbed/probes/mosquitto_probe.py` |
 | c | Uptime sent as seconds with `dev_cla: uptime` shows the boot time, no clock on the device | 8.2 | **TRUE** | `test_c1_*` … `test_c3_*`, `test_c7_*` |
 | c4 | Home Assistant names the uptime entity without `name` | 3.7 | **TRUE** ("Uptime") | `test_c4_*` |
 | c5 | A `null` uptime gives `unknown` | 4.2 | **FALSE** (previous value kept, warning logged) | `test_c5_*`, `test_c6_*` |
@@ -87,19 +87,48 @@ File: `contract/experiments/test_exp_b_expiry_reset.py`.
   (`test_b2`, `test_b2b`).
 - A changed discovery and the state document delivered back to back, with no pause: the new
   value is taken, for class M and class B (`test_b4`, `test_b5`).
-- The very first discovery of a device followed at once by a state (`test_b4b`): in the harness
-  the value is taken, but the harness injects messages behind the broker, so this says nothing
-  about a real one. *Code-read, not run:* Home Assistant asks the broker for the new state topic
-  only after it has processed the discovery, and it debounces SUBSCRIBE; a QoS 0, non-retained
-  state published right after the first discovery may therefore never be delivered. The mocked
-  client never acknowledges a SUBSCRIBE (in 40 s of test time the state topic is not even
-  requested), so nothing about subscriptions can be asserted in this harness. To be settled
-  against a real Mosquitto in the Docker testbed.
-- **Consequences:** rule 6.10 stands. Class M is covered by the 10 s delay between discovery
-  and states. Class B: after a *changed* discovery the state in the same wake-up is safe; after
-  the *first-ever* discovery (new device, or its entities were deleted in Home Assistant) the
-  values may appear only at the next wake-up: a risk, not an observed fact. No extra sleep is
-  added to the firmware for it.
+- The very first discovery of a device followed by a state (`test_b4b`): in the harness the
+  value is taken, but the harness injects messages behind the broker and its mocked client
+  never acknowledges a SUBSCRIBE, so this says nothing about a real broker.
+- **The same against a real broker** (`testbed/probes/mosquitto_probe.py`, Home Assistant
+  2026.12.3 and eclipse-mosquitto 2.0.23 in the Docker testbed). A synthetic device publishes
+  the discovery of a device Home Assistant has never seen (retained, QoS 0), for class M also
+  `online`, and after a delay its state (QoS 0, not retained), all on one connection; 2.5 s
+  later the entity state is read over the REST API. A new device per run.
+
+  | Delay between discovery and state | Home Assistant running normally | Home Assistant just started (*) |
+  |---|---|---|
+  | 0, 50, 100 ms (and 10 ms after a start) | lost in all 6 runs per delay and class | lost in all 5 runs per delay and class |
+  | 200, 300, 400 ms | taken in all 6 runs per delay and class | 200 and 300 ms: lost in every run (5, and 10) per class |
+  | 500 ms | taken: 16 of 16 (B), 16 of 16 (M) | taken: 0 of 10 (B), 1 of 10 (M) |
+  | 750 ms | taken: 6 of 6, 6 of 6 | taken: 5 of 5, 5 of 5 |
+  | 1000 ms and more | taken in every run (26 B, 26 M) | taken in every run (20 B, 20 M) |
+
+  (*) Two runs: the first right after the MQTT integration was added, the second right after a
+  restart of the Home Assistant container; in both the probe kept announcing new devices every
+  few seconds. Classes B and M behave alike: the availability message changes nothing.
+
+  A lost state is not delivered later: the entity stays `unknown` until the device publishes
+  again. Retained messages (the `online` message, retained control states) are not affected:
+  the broker delivers them when the subscription arrives.
+
+  *Code-read, not run, as the explanation:* Home Assistant subscribes to the state topic only
+  after it has processed the discovery, and it collects subscriptions for
+  `SUBSCRIBE_COOLDOWN` = 0.1 s before sending them. After its start (and after a reconnect to
+  the broker) the wait is `INITIAL_SUBSCRIBE_COOLDOWN` = 0.5 s, and it stays so until the birth
+  message has been published, which waits for 5 s without any discovery or subscription
+  (`homeassistant/components/mqtt/client.py`). The measured limits, between 100 and 200 ms and
+  between 500 and 750 ms, fit these two values.
+- A **changed** discovery of a known device with the state in the same burst, against the real
+  broker: taken in 26 of 26 runs (the subscription already exists).
+- **Consequences:** rule 6.10 stands and is now a measured fact. Class M is covered by the 10 s
+  between discovery and states. Class B: after a *changed* discovery (a new firmware version)
+  the state in the same wake-up is safe. After the *first-ever* discovery (a new device, or one
+  whose entities were deleted in Home Assistant, as in a migration) a state published in the
+  same burst is lost, and the values appear only at the next wake-up. A device that must not
+  wait that long pauses 1 s between a discovery it has published and the state; this costs one
+  second of awake time on the wake-ups that publish discovery (once a day and after an update).
+  `hakit_contract.replay` pauses 2 s (`--settle`).
 
 **Test-method finding.** Home Assistant ignores a second message that carries the retain flag
 on a topic for which it already received a retained one (`test_b6`). A broker forwards a live
@@ -270,23 +299,38 @@ order, and they are not a broker:
 - **No keep-alive.** A device that silently disappears is noticed only when a test calls
   `broker.disconnect(session, false)` or when the same client id connects again. How long a
   real broker takes to publish the will (1.5 x keep-alive) can only be seen on hardware.
-- **Session take-over publishes the old session's will.** That is what MQTT 5 prescribes; for
-  MQTT 3.1.1 it depends on the broker. *Not verified against Mosquitto.* Either way the new
-  session publishes `online` afterwards, so the end state is the same.
+- **Session take-over publishes the old session's will.** Measured on eclipse-mosquitto 2.0.23
+  with MQTT 3.1.1 clients (`testbed/probes/mosquitto_probe.py --broker-only`): a second client
+  with the same client id makes the broker publish the first client's will; a clean DISCONNECT
+  publishes none; a closed socket publishes it. `FakeBroker` does the same in all three cases.
+  The new session publishes `online` afterwards, so the end state is `online`.
+- **No access control.** A real broker drops a publish that its ACL forbids without telling the
+  client. A test models this with `FakeBroker::denyPublish`.
 - **A `true` from publish means different things.** With PubSubClient it means "written to the
   TCP stack". With a queueing client (espMqttClient, AsyncMqttClient) it means "accepted by the
   outbox": the message can still be lost if the connection dies before it is sent. A port for
   such a client reports the loss through its state, and the project publishes everything again
   on `Connected` and `StatesDue` (rule 7.6 holds in this weaker form).
-- **`FakeSocket::availableForWrite()` is a number the test sets.** On ESP8266 the real call
-  returns the free TCP send buffer. On Arduino-ESP32 2.0.17 `WiFiClient` only inherits
-  `Print::availableForWrite()`, which always returns 0, so `PubSubClientPort::canPublishNow()`
-  answers "cannot tell" (true) there (read in the core source, seen at compile time).
-- **PubSubClient3 3.3.2 buffers a streamed publish** (*code-read, not run*): `write()` appends
-  to the client's packet buffer and sends it when it is full or at `endPublish()`. A state
-  document that fits the buffer leaves as one write; discovery leaves in buffer-sized pieces.
-  PubSubClient 2.8.0 writes every chunk to the socket at once and its `endPublish()` always
-  returns 1.
+- **`FakeSocket::availableForWrite()` is a number the test sets** (default 1072, the send
+  buffer of the default lwIP variant on ESP8266). On Arduino-ESP32 2.0.17 `WiFiClient` only
+  inherits `Print::availableForWrite()`, which always returns 0, so
+  `PubSubClientPort::canPublishNow()` cannot be answered there and `publishIfIdle` does not
+  compile without `HAKIT_ALLOW_BLOCKING_PUBLISH_IF_IDLE` (read in the core source; the compile
+  error and its opt-out were seen in a build).
+- **How the client fake follows the libraries** (*code-read in PubSubClient3 3.3.2 and
+  PubSubClient 2.8.0, not run on hardware*):
+  - 3.3.2 `publish()` writes header and topic to the socket and streams the payload through
+    its buffer, so only 7 + topic must fit; 2.8.0 builds the whole packet in the buffer and
+    refuses a longer one. The fake follows 3.3.2 unless `wholePacketMustFitBuffer` is set.
+  - Both return false after a short socket write while still counting as connected, with part
+    of the packet on the wire. The fake models this as a "half packet" after `failPublishes` /
+    `failSubscribes`: any further packet on that connection is counted in
+    `FakeBroker::violations` and lost. It does not model a partial write at byte level.
+  - `connect()` while connected returns true and sends nothing; an incoming packet larger than
+    the buffer is dropped without a callback (`droppedIncoming`).
+  - 3.3.2 `write()` during a streamed publish appends to the buffer and sends it when it is
+    full or at `endPublish()`; 2.8.0 writes every chunk to the socket at once and its
+    `endPublish()` always returns 1.
 
 ## Environment findings
 

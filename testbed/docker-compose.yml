@@ -1,0 +1,59 @@
+# The isolated testbed: Home Assistant and Mosquitto on a network without a route to the LAN or
+# the internet. A copy of a production configuration is started here for a migration rehearsal;
+# if it could reach the real broker, its automations would act on real devices.
+#
+#   docker compose -f testbed/docker-compose.yml up -d            Home Assistant at http://127.0.0.1:8123
+#   docker compose -f testbed/docker-compose.yml --profile tools run --rm tools \
+#       python -m hakit_contract.replay /work/contract --host mosquitto
+#   docker compose -f testbed/docker-compose.yml --profile tools down -v
+#
+# Variables: HAKIT_PROJECT (the folder mounted at /work, default: the kit), HAKIT_CONTRACT_IMAGE.
+# Do not add a network, a port or "network_mode" to homeassistant or mosquitto.
+
+name: hakit-testbed
+
+services:
+  mosquitto:
+    image: eclipse-mosquitto:2.0.23
+    volumes:
+      - ./mosquitto.conf:/mosquitto/config/mosquitto.conf:ro
+    networks: [isolated]
+    restart: "no"
+
+  homeassistant:
+    image: ghcr.io/home-assistant/home-assistant:2026.12.3
+    volumes:
+      - ./ha-config:/config
+    environment:
+      TZ: Etc/UTC
+    networks: [isolated]
+    depends_on: [mosquitto]
+    restart: "no"
+
+  # The only door: forwards 127.0.0.1:8123 of this PC to Home Assistant. It listens, it does not
+  # route: Home Assistant cannot get out through it.
+  proxy:
+    image: alpine/socat@sha256:9377a8c05fe81402d2f68885eb417d485c02c1456b9ca6b8b60ce09064252908   # socat 1.8.1.3
+    command: TCP-LISTEN:8123,fork,reuseaddr TCP:homeassistant:8123
+    ports:
+      - "127.0.0.1:8123:8123"
+    networks: [isolated, door]
+    depends_on: [homeassistant]
+    restart: "no"
+
+  # Plays devices on the testbed broker (python -m hakit_contract.replay) and runs the probes.
+  tools:
+    image: ${HAKIT_CONTRACT_IMAGE:-hakit-contract:dev}
+    profiles: [tools]
+    volumes:
+      - ..:/kit:ro
+      - ${HAKIT_PROJECT:-..}:/work:ro
+    working_dir: /work
+    environment:
+      PYTHONDONTWRITEBYTECODE: "1"
+    networks: [isolated]
+
+networks:
+  isolated:
+    internal: true
+  door: {}
