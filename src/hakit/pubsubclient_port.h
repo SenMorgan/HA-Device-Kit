@@ -45,11 +45,11 @@ namespace detail {
 // Told apart by the publish with a QoS argument, which only PubSubClient3 has. A fake overloads
 // clientStreamsPublish in its own namespace.
 template <class Client>
-auto hasQosPublish(int) -> decltype(static_cast<Client*>(nullptr)->publish("", static_cast<const uint8_t*>(nullptr), size_t(0), uint8_t(0), false), true) {
+constexpr auto hasQosPublish(int) -> decltype(static_cast<Client*>(nullptr)->publish(static_cast<const char*>(nullptr), static_cast<const uint8_t*>(nullptr), size_t(0), uint8_t(0), false), true) {
     return true;
 }
 template <class Client>
-bool hasQosPublish(long) {
+constexpr bool hasQosPublish(long) {
     return false;
 }
 template <class Client>
