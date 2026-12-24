@@ -22,9 +22,19 @@
 #include <stdio.h>
 #include <string.h>
 
+#include <type_traits>
+
 namespace hakit {
 
 class JsonState {
+    template <class T>
+    static constexpr bool kTooWide = std::is_floating_point<T>::value || std::is_same<T, long long>::value ||
+                                     std::is_same<T, unsigned long long>::value;
+    template <class T>
+    static constexpr bool kNoUinteger = kTooWide<T>;
+    template <class T>
+    static constexpr bool kNoInteger = kTooWide<T> || std::is_same<T, unsigned int>::value || std::is_same<T, unsigned long>::value;
+
 public:
     // size counts the terminating NUL. Writes '{'.
     JsonState(char* buffer, size_t size) : buffer_(buffer), size_(buffer == nullptr ? 0 : size) {
@@ -65,6 +75,13 @@ public:
         return *this;
     }
 
+    // long has 32 bits on the boards. Types that would lose their value on the way do not compile:
+    // use uinteger() for uint32_t, num() for float and double, a cast for 64 bits.
+    template <class T, typename std::enable_if<kNoInteger<T>, int>::type = 0>
+    JsonState& integer(const char* key, T value) = delete;
+    template <class T, typename std::enable_if<kNoUinteger<T>, int>::type = 0>
+    JsonState& uinteger(const char* key, T value) = delete;
+
     // A string; nullptr -> null. Escapes '"', '\\' and control characters.
     JsonState& str(const char* key, const char* value) {
         if (value == nullptr) return null(key);
@@ -91,7 +108,7 @@ public:
     }
 
     // Writes '}'. False if anything did not fit; the buffer then holds "".
-    bool finish() {
+    [[nodiscard]] bool finish() {
         if (!finished_) {
             appendChar('}');
             finished_ = !failed_;

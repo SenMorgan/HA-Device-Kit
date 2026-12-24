@@ -4,9 +4,28 @@
 #include <math.h>
 #include <string.h>
 
+#include <type_traits>
+#include <utility>
+
 #include <unity.h>
 
 #include <hakit/json_state.h>
+
+namespace {
+// long has 32 bits on the boards: integer() must not take a value that would change on the way.
+template <class T, class = void> struct TakesInteger : std::false_type {};
+template <class T>
+struct TakesInteger<T, decltype(void(std::declval<hakit::JsonState&>().integer("k", std::declval<T>())))> : std::true_type {};
+template <class T, class = void> struct TakesUinteger : std::false_type {};
+template <class T>
+struct TakesUinteger<T, decltype(void(std::declval<hakit::JsonState&>().uinteger("k", std::declval<T>())))> : std::true_type {};
+static_assert(TakesInteger<int>::value && TakesInteger<long>::value && TakesInteger<int8_t>::value &&
+              TakesInteger<uint8_t>::value && TakesInteger<uint16_t>::value && TakesInteger<bool>::value, "always fit");
+static_assert(!TakesInteger<uint32_t>::value && !TakesInteger<unsigned long>::value && !TakesInteger<long long>::value, "too large");
+static_assert(!TakesInteger<float>::value && !TakesInteger<double>::value, "truncated");
+static_assert(TakesUinteger<uint32_t>::value && TakesUinteger<unsigned long>::value && TakesUinteger<int>::value, "accepted");
+static_assert(!TakesUinteger<unsigned long long>::value && !TakesUinteger<float>::value && !TakesUinteger<double>::value, "not");
+}  // namespace
 
 void setUp() {}
 void tearDown() {}

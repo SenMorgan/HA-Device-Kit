@@ -28,6 +28,10 @@ struct Smaller {
     uint32_t a;
 };
 
+// A larger type would pass on the host and overrun the 4 KB stack of the ESP8266.
+static_assert(HAKIT_MAX_BLOB_BYTES == 1024, "the documented default");
+static_assert(hakit::detail::blobSizeAllowed(1024) && !hakit::detail::blobSizeAllowed(1025), "the limit");
+
 const uint32_t M = 0x48414B31;
 const uint16_t V = 3;
 
@@ -172,8 +176,8 @@ void test_torn_first_write_is_empty_or_corrupt() {
 
 void test_corrupt_newest_slot_falls_back_to_the_older() {
     FakeFlash flash;
-    saveBlob(flash, M, V, make(1, 1, "old"));
-    saveBlob(flash, M, V, make(2, 2, "new"));
+    (void)saveBlob(flash, M, V, make(1, 1, "old"));
+    (void)saveBlob(flash, M, V, make(2, 2, "new"));
     flash.corrupt(1, 20);                          // a payload byte of the newest
     Settings out;
     TEST_ASSERT_EQUAL(LoadResult::Ok, loadBlob(flash, M, V, out));
@@ -188,8 +192,8 @@ void test_corrupt_newest_slot_falls_back_to_the_older() {
 
 void test_both_slots_corrupt_is_corrupt() {
     FakeFlash flash;
-    saveBlob(flash, M, V, make(1, 1, "old"));
-    saveBlob(flash, M, V, make(2, 2, "new"));
+    (void)saveBlob(flash, M, V, make(1, 1, "old"));
+    (void)saveBlob(flash, M, V, make(2, 2, "new"));
     flash.corrupt(0, 16);
     flash.corrupt(1, 12);                          // the CRC itself
     Settings out = make(7, 7, "keep");
@@ -198,7 +202,7 @@ void test_both_slots_corrupt_is_corrupt() {
     // Every single-byte corruption of the header or the payload is noticed.
     for (size_t offset = 4; offset < 16 + sizeof(Settings); ++offset) {
         FakeFlash single(1);
-        saveBlob(single, M, V, make(1, 1, "x"));
+        (void)saveBlob(single, M, V, make(1, 1, "x"));
         single.corrupt(0, offset);
         TEST_ASSERT_TRUE(loadBlob(single, M, V, out) != LoadResult::Ok);
     }
@@ -206,7 +210,7 @@ void test_both_slots_corrupt_is_corrupt() {
 
 void test_version_mismatch_is_reported_and_out_is_untouched() {
     FakeFlash flash;
-    saveBlob(flash, M, 2, make(1, 1, "v2"));
+    (void)saveBlob(flash, M, 2, make(1, 1, "v2"));
     Settings out = make(7, 7, "keep");
     TEST_ASSERT_EQUAL(LoadResult::VersionMismatch, loadBlob(flash, M, V, out));
     TEST_ASSERT_EQUAL_UINT32(7, out.a);
@@ -276,8 +280,8 @@ void test_single_slot_storage_overwrites() {
 
 void test_sequence_wraps() {
     FakeFlash flash;
-    saveBlob(flash, M, V, make(1, 1, "a"));        // slot 0, sequence 1
-    saveBlob(flash, M, V, make(2, 2, "b"));        // slot 1, sequence 2
+    (void)saveBlob(flash, M, V, make(1, 1, "a"));        // slot 0, sequence 1
+    (void)saveBlob(flash, M, V, make(2, 2, "b"));        // slot 1, sequence 2
     // Move both sequences to just below the wrap, keeping the CRCs valid.
     Settings out;
     setSequence(flash, 0, 0xFFFFFFFEu);

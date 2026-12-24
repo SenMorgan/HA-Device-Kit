@@ -32,6 +32,13 @@
 
 #include "crc32.h"
 
+// The largest type loadBlob and saveBlob accept. They hold a copy of it (plus 16 bytes, plus 256 for
+// the check of another blob) on the stack, and the ESP8266 has 4 KB of stack in all. Raise it only as
+// a build flag for the whole firmware, and only with the stack to spare.
+#ifndef HAKIT_MAX_BLOB_BYTES
+#define HAKIT_MAX_BLOB_BYTES 1024
+#endif
+
 namespace hakit {
 
 class Storage {
@@ -80,6 +87,9 @@ enum class LoadResult : uint8_t { Ok, Empty, Corrupt, VersionMismatch };
 namespace detail {
 
 constexpr size_t kBlobHeader = 16;
+
+// The length field has 16 bits; HAKIT_MAX_BLOB_BYTES protects the stack.
+constexpr bool blobSizeAllowed(size_t bytes) { return bytes <= HAKIT_MAX_BLOB_BYTES && bytes <= 0xFFFF; }
 
 enum class SlotKind : uint8_t { Empty, Corrupt, Valid, OtherVersion, Foreign };
 
@@ -152,11 +162,12 @@ inline bool newer(uint32_t a, uint32_t b) { return static_cast<int32_t>(a - b) >
 }  // namespace detail
 
 // Takes the valid slot with the highest sequence. T must be trivially copyable and
-// sizeof(T) + 16 <= storage.capacity() (otherwise Empty). Uses sizeof(T) + 16 bytes of stack.
+// sizeof(T) + 16 <= storage.capacity() (otherwise Empty), and at most HAKIT_MAX_BLOB_BYTES long. Uses
+// sizeof(T) + 16 bytes of stack, and 256 more while it looks at a blob of another magic or length.
 template <class T>
-LoadResult loadBlob(Storage& storage, uint32_t magic, uint16_t version, T& out) {
+[[nodiscard]] LoadResult loadBlob(Storage& storage, uint32_t magic, uint16_t version, T& out) {
     static_assert(__is_trivially_copyable(T), "loadBlob needs a trivially copyable type");
-    static_assert(sizeof(T) <= 0xFFFF, "loadBlob: the type is too large");
+    static_assert(detail::blobSizeAllowed(sizeof(T)), "loadBlob: the type is larger than HAKIT_MAX_BLOB_BYTES (it is copied to the stack)");
     if (detail::kBlobHeader + sizeof(T) > storage.capacity()) return LoadResult::Empty;
 
     uint8_t image[detail::kBlobHeader + sizeof(T)];
@@ -183,9 +194,9 @@ LoadResult loadBlob(Storage& storage, uint32_t magic, uint16_t version, T& out) 
 // the storage holds a blob of another magic (see the top of this file); the previous value, if
 // any, is still loadable.
 template <class T>
-bool saveBlob(Storage& storage, uint32_t magic, uint16_t version, const T& value) {
+[[nodiscard]] bool saveBlob(Storage& storage, uint32_t magic, uint16_t version, const T& value) {
     static_assert(__is_trivially_copyable(T), "saveBlob needs a trivially copyable type");
-    static_assert(sizeof(T) <= 0xFFFF, "saveBlob: the type is too large");
+    static_assert(detail::blobSizeAllowed(sizeof(T)), "saveBlob: the type is larger than HAKIT_MAX_BLOB_BYTES (it is copied to the stack)");
     const uint8_t slots = storage.slots();
     if (slots == 0 || detail::kBlobHeader + sizeof(T) > storage.capacity()) return false;
 
@@ -243,7 +254,7 @@ bool saveBlob(Storage& storage, uint32_t magic, uint16_t version, const T& value
 //  - RTC memory (no wear): at boot, whenever loadBlob with the current magic and version does not
 //    return Ok. The content was not usable anyway. SafeModeCounter: see safe_mode.h.
 // False: the storage cannot hold a blob, or a slot could not be written (call it again).
-inline bool eraseStorage(Storage& storage) {
+[[nodiscard]] inline bool eraseStorage(Storage& storage) {
     if (storage.capacity() < detail::kBlobHeader) return false;
     uint8_t blank[detail::kBlobHeader];
     memset(blank, 0xFF, sizeof blank);             // like erased flash: no magic, no plausible length
