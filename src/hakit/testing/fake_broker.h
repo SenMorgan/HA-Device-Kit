@@ -12,6 +12,7 @@
 #include <stddef.h>
 
 #include <deque>
+#include <functional>
 #include <map>
 #include <string>
 #include <vector>
@@ -56,6 +57,10 @@ public:
     bool up = true;                                    // false: every connect fails
     std::vector<Message> log;                          // every PUBLISH received from a device client, in order,
                                                        // and every will the broker published for one
+    // Access rules: return true to throw a client's publish away. The client is not told (QoS 0
+    // has no answer), exactly like a broker ACL that denies the write.
+    std::function<bool(const std::string& clientId, const Message& message)> denyPublish;
+    int denied = 0;                                    // publishes swallowed by denyPublish
     int violations = 0;                                // announced length != bytes received
 
     // --- Test side -------------------------------------------------------------------------
@@ -164,6 +169,10 @@ public:
     // An empty retained payload deletes the retained message.
     bool publish(int session, const Message& message) {
         if (!alive(session)) return false;
+        if (denyPublish && denyPublish(sessions_[static_cast<size_t>(session)].clientId, message)) {
+            ++denied;
+            return true;
+        }
         log.push_back(message);
         route(message);
         return true;

@@ -1,7 +1,8 @@
 #pragma once
 
 // FakeSocket and FakePubSubClient: the calls of PubSubClient3 3.3.2 that the kit and the projects
-// use, talking to a FakeBroker, with fault injection.
+// use, talking to a FakeBroker, with fault injection. Checked against the sources of 3.3.2 and of
+// knolleary/PubSubClient 2.8.0; where the two differ the fake follows 3.3.2 and has a switch.
 //
 // Differences from the real client that a test author must know:
 //  - Time passes only through connectBlocksMs / writeBlocksMs (the FakeClock is advanced).
@@ -9,6 +10,11 @@
 //    socket is stopped.
 //  - FakeSocket::stop() closes the connection without MQTT DISCONNECT, so the broker publishes
 //    the will at once. disconnect() is the clean way and does not count as a stop.
+//  - A publish() or subscribe() made to fail (failPublishes, failSubscribes) models a short socket
+//    write: part of the packet is on the wire and the connection is still up. Any further packet
+//    on that connection is counted in FakeBroker::violations and lost, so closing the socket is the
+//    only correct reaction. linkDown and a dead session fail without this effect.
+//  - The fake socket's writable value is not reduced by what is published.
 
 #include <stddef.h>
 #include <stdint.h>
@@ -25,7 +31,7 @@ namespace testing {
 
 struct FakeSocket {
     int stops = 0;
-    size_t writable = 2920;                            // free send buffer (two TCP segments on ESP8266)
+    size_t writable = 1072;                            // free send buffer on ESP8266: 2 x TCP_MSS (536, the default lwIP variant)
     std::function<void()> onStop;                      // set by the client fake that owns the connection
 
     void stop() {
@@ -52,9 +58,12 @@ public:
     int failPublishes = 0;             // the next N publish() calls return false
     int failSubscribes = 0;            // the next N subscribe() calls return false
     bool linkDown = false;             // WiFi lost: all I/O fails, connected() turns false on the next loop()
-    size_t bufferSize = 256;           // publish() fails when 7 + topic + payload exceeds it
+    size_t bufferSize = 256;           // 3.3.2: 7 + topic must fit (the payload is flushed in pieces);
+                                       // incoming packets larger than this are dropped by both versions
+    bool wholePacketMustFitBuffer = false;   // true = knolleary 2.8.0: publish() fails when 7 + topic + payload exceeds bufferSize
 
     // --- Observation ---------------------------------------------------------------------------
+    int droppedIncoming = 0;                           // received packets that did not fit the buffer
     int connectAttempts = 0;
     std::vector<uint32_t> connectTimes;                // clock value at the start of every connect()
     std::string host;
@@ -101,11 +110,12 @@ public:
         ++connectAttempts;
         connectTimes.push_back(clock_.now());
         clock_.advance(connectBlocksMs);
-        if (connected()) return false;                 // like the real client
+        if (connected()) return true;                  // like the real client: nothing is sent
         lastClientId = id == nullptr ? "" : id;
         lastUser = user == nullptr ? "" : user;
         lastPassword = pass == nullptr ? "" : pass;
         streaming_ = false;
+        halfPacket_ = false;
         if (linkDown) {
             state_ = kConnectFailed;
             return false;
@@ -143,7 +153,14 @@ public:
         }
         if (!connected()) return false;
         Message m;
-        if (broker_.pollDelivery(session_, m) && callback_) {
+        if (!broker_.pollDelivery(session_, m)) return true;
+        const size_t remaining = 2 + m.topic.size() + m.payload.size();
+        const size_t fixedHeader = 1 + (remaining < 128 ? 1 : remaining < 16384 ? 2 : 3);
+        if (fixedHeader + remaining > bufferSize) {
+            ++droppedIncoming;                         // the real clients skip it without any sign
+            return true;
+        }
+        if (callback_) {
             std::vector<char> topic(m.topic.begin(), m.topic.end());
             topic.push_back('\0');
             std::vector<uint8_t> payload(m.payload.begin(), m.payload.end());
@@ -163,20 +180,21 @@ public:
     bool publish(const char* topic, const uint8_t* payload, size_t length, bool retained) {
         clock_.advance(writeBlocksMs);
         if (!usable()) return false;
-        breakStream();
+        const std::string t = topic == nullptr ? "" : topic;
+        if (t.empty() || 7 + t.size() + (wholePacketMustFitBuffer ? length : 0) > bufferSize) return false;   // nothing was sent
+        if (!startPacket()) return true;
         if (failPublishes > 0) {
             --failPublishes;
+            halfPacket_ = true;
             return false;
         }
-        const std::string t = topic == nullptr ? "" : topic;
-        if (7 + t.size() + length > bufferSize) return false;
         return broker_.publish(session_, Message{t, std::string(reinterpret_cast<const char*>(payload), length), retained});
     }
 
     // Streaming is not limited by the buffer.
     bool beginPublish(const char* topic, size_t length, bool retained) {
         if (!usable()) return false;
-        breakStream();
+        if (!startPacket()) return true;
         streaming_ = true;
         streamTopic_ = topic == nullptr ? "" : topic;
         streamRetained_ = retained;
@@ -214,9 +232,10 @@ public:
 
     bool subscribe(const char* topic) {
         if (!usable()) return false;
-        breakStream();
+        if (!startPacket()) return true;
         if (failSubscribes > 0) {
             --failSubscribes;
+            halfPacket_ = true;
             return false;
         }
         return broker_.subscribe(session_, topic == nullptr ? "" : topic);
@@ -233,18 +252,26 @@ private:
 
     bool usable() { return !linkDown && connected(); }
 
-    // Another packet in the middle of a streamed publish corrupts the stream at the broker.
-    void breakStream() {
+    // Another packet in the middle of a streamed publish, or behind a packet that was only partly
+    // written, corrupts the stream at the broker: it is counted and lost, and the client cannot
+    // tell (false: the caller reports success without delivering anything).
+    bool startPacket() {
         if (streaming_) {
             streaming_ = false;
             ++broker_.violations;
         }
+        if (halfPacket_) {
+            ++broker_.violations;
+            return false;
+        }
+        return true;
     }
 
     // The socket was closed under the client: the broker sees a dead connection, publishes the will
     // and throws away a half-received packet.
     void dropped() {
         streaming_ = false;
+        halfPacket_ = false;
         if (session_ < 0) return;
         if (!linkDown) broker_.disconnect(session_, false);
         session_ = -1;
@@ -258,6 +285,7 @@ private:
     int session_ = -1;
     int state_ = kDisconnected;
     bool streaming_ = false;
+    bool halfPacket_ = false;
     bool streamRetained_ = false;
     size_t streamAnnounced_ = 0;
     std::string streamTopic_;

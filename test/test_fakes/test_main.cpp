@@ -192,18 +192,89 @@ void test_loop_delivers_one_message_per_call() {
     TEST_ASSERT_EQUAL_STRING("3", r.received[2].payload.c_str());
 }
 
-void test_publish_larger_than_buffer_fails() {
+// PubSubClient3 3.3.2 sends header and topic at once and flushes the payload through its buffer
+// in pieces, so only header + topic must fit. knolleary 2.8.0 builds the whole packet in the buffer.
+void test_publish_larger_than_buffer_depends_on_the_client_version() {
     Rig r;
     r.mqtt.connect("d", nullptr, nullptr);
     const std::string big(300, 'x');
+    TEST_ASSERT_TRUE(r.mqtt.publish("d/state", big.c_str()));                 // 3.3.2, the default
+    TEST_ASSERT_EQUAL(1, static_cast<int>(r.broker.log.size()));
+    TEST_ASSERT_FALSE(r.mqtt.publish(std::string(250, 't').c_str(), "x"));    // 7 + topic does not fit
+    TEST_ASSERT_EQUAL(1, static_cast<int>(r.broker.log.size()));
+
+    r.mqtt.wholePacketMustFitBuffer = true;                                   // 2.8.0
     TEST_ASSERT_FALSE(r.mqtt.publish("d/state", big.c_str()));
-    TEST_ASSERT_EQUAL(0, static_cast<int>(r.broker.log.size()));
     // 7 + topic + payload must fit: 7 + 7 + 242 == 256 fits, one more does not.
     TEST_ASSERT_TRUE(r.mqtt.publish("d/state", std::string(242, 'x').c_str()));
     TEST_ASSERT_FALSE(r.mqtt.publish("d/state", std::string(243, 'x').c_str()));
     TEST_ASSERT_TRUE(r.mqtt.setBufferSize(512));
     TEST_ASSERT_TRUE(r.mqtt.publish("d/state", big.c_str()));
-    TEST_ASSERT_EQUAL(2, static_cast<int>(r.broker.log.size()));
+    TEST_ASSERT_EQUAL(3, static_cast<int>(r.broker.log.size()));
+}
+
+void test_connect_while_connected_returns_true_and_does_nothing() {
+    Rig r;
+    TEST_ASSERT_TRUE(r.mqtt.connect("d", nullptr, nullptr, "d/availability", 1, true, "offline"));
+    const int session = r.mqtt.session();
+    r.broker.clearLog();
+    TEST_ASSERT_TRUE(r.mqtt.connect("d", nullptr, nullptr, "d/availability", 1, true, "offline"));
+    TEST_ASSERT_EQUAL(session, r.mqtt.session());
+    TEST_ASSERT_EQUAL(0, static_cast<int>(r.broker.log.size()));              // no take-over, no will
+}
+
+// Both client versions throw away an incoming packet that does not fit their buffer, without a word.
+void test_incoming_message_larger_than_buffer_is_dropped_silently() {
+    Rig r;
+    r.mqtt.connect("d", nullptr, nullptr);
+    r.mqtt.subscribe("d/+/set");
+    // Fixed header 3 bytes (length 128..16383), 2 length bytes, topic 10, payload: 256 - 15 = 241 fits.
+    r.broker.publishFrom("d/text/set", std::string(242, 'x'));
+    r.broker.publishFrom("d/text/set", std::string(241, 'y'));
+    TEST_ASSERT_TRUE(r.mqtt.loop());
+    TEST_ASSERT_TRUE(r.mqtt.loop());
+    TEST_ASSERT_EQUAL(1, static_cast<int>(r.received.size()));
+    TEST_ASSERT_EQUAL(241, static_cast<int>(r.received[0].payload.size()));
+    TEST_ASSERT_EQUAL('y', r.received[0].payload[0]);
+    TEST_ASSERT_EQUAL(1, r.mqtt.droppedIncoming);
+    TEST_ASSERT_TRUE(r.mqtt.connected());
+}
+
+// A publish or subscribe that fails while the connection stays up has left part of a packet on
+// the wire: the next packet would be read by the broker as the rest of it.
+void test_packet_after_a_failed_write_is_a_violation_unless_the_socket_was_closed() {
+    Rig r;
+    r.mqtt.connect("d", nullptr, nullptr);
+    r.mqtt.failPublishes = 1;
+    TEST_ASSERT_FALSE(r.mqtt.publish("d/state", "x"));
+    TEST_ASSERT_TRUE(r.mqtt.connected());
+    r.mqtt.publish("d/state", "y");
+    TEST_ASSERT_EQUAL(1, r.broker.violations);
+    TEST_ASSERT_FALSE(r.broker.has("d/state", "y"));
+
+    Rig clean;
+    clean.mqtt.connect("d", nullptr, nullptr);
+    clean.mqtt.failSubscribes = 1;
+    TEST_ASSERT_FALSE(clean.mqtt.subscribe("d/+/set"));
+    clean.sock.stop();
+    TEST_ASSERT_TRUE(clean.mqtt.connect("d", nullptr, nullptr));
+    TEST_ASSERT_TRUE(clean.mqtt.publish("d/state", "y"));
+    TEST_ASSERT_EQUAL(0, clean.broker.violations);
+}
+
+// A broker with access rules accepts a publish it is not going to deliver (QoS 0 has no answer).
+void test_broker_can_silently_deny_a_publish() {
+    Rig r;
+    r.broker.setRetained("d/cover/set", "OPEN");
+    r.broker.denyPublish = [](const std::string& clientId, const Message& m) {
+        return clientId == "d" && m.topic == "d/cover/set";
+    };
+    r.mqtt.connect("d", nullptr, nullptr);
+    TEST_ASSERT_TRUE(r.mqtt.publish("d/cover/set", "", true));                // looks fine to the device
+    TEST_ASSERT_EQUAL_STRING("OPEN", r.broker.retained("d/cover/set")->c_str());
+    TEST_ASSERT_EQUAL(1, r.broker.denied);
+    TEST_ASSERT_TRUE(r.mqtt.publish("d/state", "x"));
+    TEST_ASSERT_TRUE(r.broker.has("d/state", "x"));
 }
 
 void test_short_streamed_write_is_reported() {
@@ -278,15 +349,19 @@ void test_fault_counters_and_write_blocking() {
     r.mqtt.connect("d", nullptr, nullptr);
     r.mqtt.failPublishes = 1;
     TEST_ASSERT_FALSE(r.mqtt.publish("d/state", "x"));
-    TEST_ASSERT_TRUE(r.mqtt.publish("d/state", "x"));
+    r.sock.stop();
+    TEST_ASSERT_TRUE(r.mqtt.connect("d", nullptr, nullptr));
     r.mqtt.failSubscribes = 1;
     TEST_ASSERT_FALSE(r.mqtt.subscribe("d/+/set"));
+    r.sock.stop();
+    TEST_ASSERT_TRUE(r.mqtt.connect("d", nullptr, nullptr));
+    TEST_ASSERT_TRUE(r.mqtt.publish("d/state", "x"));
     TEST_ASSERT_TRUE(r.mqtt.subscribe("d/+/set"));
     r.mqtt.writeBlocksMs = 700;
     const uint32_t before = r.clock.now();
     r.mqtt.publish("d/state", "x");
     TEST_ASSERT_EQUAL_UINT32(700, r.clock.now() - before);
-    TEST_ASSERT_EQUAL(2920, static_cast<int>(r.sock.availableForWrite()));
+    TEST_ASSERT_EQUAL(1072, static_cast<int>(r.sock.availableForWrite()));   // TCP_MSS 536 x 2
     r.sock.writable = 0;
     TEST_ASSERT_EQUAL(0, static_cast<int>(r.sock.availableForWrite()));
 }
@@ -388,7 +463,11 @@ int main(int, char**) {
     RUN_TEST(test_same_client_id_takes_over);
     RUN_TEST(test_broker_down_fails_connect_and_advances_clock);
     RUN_TEST(test_loop_delivers_one_message_per_call);
-    RUN_TEST(test_publish_larger_than_buffer_fails);
+    RUN_TEST(test_publish_larger_than_buffer_depends_on_the_client_version);
+    RUN_TEST(test_connect_while_connected_returns_true_and_does_nothing);
+    RUN_TEST(test_incoming_message_larger_than_buffer_is_dropped_silently);
+    RUN_TEST(test_packet_after_a_failed_write_is_a_violation_unless_the_socket_was_closed);
+    RUN_TEST(test_broker_can_silently_deny_a_publish);
     RUN_TEST(test_short_streamed_write_is_reported);
     RUN_TEST(test_end_publish_with_wrong_length_counts_a_violation);
     RUN_TEST(test_restart_drops_sessions_and_optionally_retained);
