@@ -166,17 +166,25 @@ void test_failed_json_publish_is_retried() {
     Device d(w);
     d.run(9990);
     d.mqtt.failPublishes = 1;
-    d.run(20);                                    // StatesDue: the publish fails
+    d.run(20);                                    // StatesDue: the publish fails, the connection is closed
     TEST_ASSERT_EQUAL(0, count(w, kState));
-    d.run(20);
-    TEST_ASSERT_EQUAL(1, count(w, kState));       // the next loop publishes
+    TEST_ASSERT_EQUAL_STRING("offline", w.broker.retained(HA_TOPIC_AVAILABILITY)->c_str());
+    d.run(5100);                                  // the reconnect pause
+    TEST_ASSERT_EQUAL(0, count(w, kState));
+    TEST_ASSERT_EQUAL_STRING("online", w.broker.retained(HA_TOPIC_AVAILABILITY)->c_str());
+    d.run(10100);                                 // discovery again, then the states
+    TEST_ASSERT_EQUAL(1, count(w, kState));
     d.run(60000);
     TEST_ASSERT_EQUAL(1, count(w, kState));
     // The same for the retained control state.
     d.mqtt.failPublishes = 1;
     w.broker.publishFrom(kRelaySet, "ON");
     d.run(100);
+    TEST_ASSERT_TRUE(d.app->relay());
+    TEST_ASSERT_EQUAL_STRING("OFF", w.broker.retained(kRelayState)->c_str());
+    d.run(6000);
     TEST_ASSERT_EQUAL_STRING("ON", w.broker.retained(kRelayState)->c_str());
+    TEST_ASSERT_EQUAL(0, w.broker.violations);
 }
 
 void test_nan_temperature_is_null() {

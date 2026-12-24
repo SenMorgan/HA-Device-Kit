@@ -58,11 +58,16 @@ public:
     PortState state() { return mqtt_.connected() ? PortState::Connected : PortState::Disconnected; }
     void loop() { mqtt_.loop(); }
 
+    // False: the packet was not sent, and the connection has been closed. Both client versions
+    // return false after a short socket write while they still count as connected, with part of
+    // the packet on the wire; a further packet would then be read by the broker as the rest of it.
+    // (They also return false for a packet they refuse before writing: an empty topic, or with
+    // 2.8.0 one larger than the buffer. That is a programming error and costs a reconnect too.)
     bool publish(const char* topic, const uint8_t* payload, size_t length, bool retain) {
-        return static_cast<bool>(mqtt_.publish(topic, payload, length, retain));
+        return closeUnlessSent(static_cast<bool>(mqtt_.publish(topic, payload, length, retain)));
     }
 
-    bool subscribe(const char* filter) { return static_cast<bool>(mqtt_.subscribe(filter)); }
+    bool subscribe(const char* filter) { return closeUnlessSent(static_cast<bool>(mqtt_.subscribe(filter))); }
 
     bool publishDiscovery(const DiscoverySource& source) { return hakit::publishDiscovery(mqtt_, sock_, source); }
 
@@ -84,6 +89,11 @@ public:
     void disconnect() { mqtt_.disconnect(); }
 
 private:
+    bool closeUnlessSent(bool sent) {
+        if (!sent && mqtt_.connected()) sock_.stop();
+        return sent;
+    }
+
     Client& mqtt_;
     Sock& sock_;
 };

@@ -192,6 +192,23 @@ void test_stale_retained_command_is_never_delivered() {
     TEST_ASSERT_EQUAL(1, r.count(LinkEvent::Connected));
 }
 
+// What the link cannot see: a broker whose access rules deny the device the write on its own
+// command topic swallows the clearing publish without an error, and the stored OPEN moves the
+// blind after every reconnect. The broker login of a device therefore needs write access to
+// <slug>/# including its own .../set topics (docs/INTERFACES.md).
+void test_clear_denied_by_the_broker_lets_the_stale_command_through() {
+    Rig r;
+    r.broker.setRetained("dev/cover/set", "OPEN");
+    r.broker.denyPublish = [](const std::string& clientId, const hakit::testing::Message& m) {
+        return clientId == "dev" && m.topic == "dev/cover/set";
+    };
+    r.run(1000);
+    TEST_ASSERT_TRUE(r.link.connected());
+    TEST_ASSERT_EQUAL(1, r.broker.denied);
+    TEST_ASSERT_EQUAL(1, r.count(LinkEvent::Command));
+    TEST_ASSERT_EQUAL_STRING("OPEN", r.seen.back().payload.c_str());
+}
+
 void test_retained_idempotent_command_is_delivered_as_command() {
     Rig r;
     r.broker.setRetained("dev/relay/set", "ON");
@@ -520,7 +537,11 @@ void test_publish_state_is_not_retained_and_fails_when_disconnected() {
     again.finish();
     r.mqtt.failPublishes = 1;
     TEST_ASSERT_FALSE(r.link.publishState(again));
+    TEST_ASSERT_EQUAL(1, r.sock.stops);           // part of a packet may be on the wire: the connection is closed
+    TEST_ASSERT_FALSE(r.link.publishState(again));
+    r.run(6000);                                  // Disconnected, 5 s, Connected
     TEST_ASSERT_TRUE(r.link.publishState(again));
+    TEST_ASSERT_EQUAL(0, r.broker.violations);
 }
 
 void test_publish_overloads() {
@@ -555,7 +576,7 @@ void test_publish_if_idle_never_blocks() {                        // an actuator
     state.finish();
     r.sock.writable = 0;
     TEST_ASSERT_FALSE(r.link.publishStateIfIdle(state));
-    r.sock.writable = 2920;
+    r.sock.writable = 1072;
     TEST_ASSERT_TRUE(r.link.publishStateIfIdle(state));
     r.link.goOffline();
     TEST_ASSERT_FALSE(r.link.publishIfIdle("dev/cover/position", "42", true));
@@ -566,7 +587,7 @@ void test_inbox_overflow_does_not_block_the_link() {
     r.run(100);
     for (int i = 0; i < 10; ++i) r.broker.publishFrom("dev/relay/set", "ON");
     for (int i = 0; i < 10; ++i) r.mqtt.loop();   // ten messages arrive before the loop gets to them
-    r.broker.publishFrom("dev/relay/set", std::string(500, 'x'));   // and one that is far too long
+    r.broker.publishFrom("dev/relay/set", std::string(200, 'x'));   // and one that is too long for the inbox
     r.run(1000);
     TEST_ASSERT_EQUAL(4, r.count(LinkEvent::Command));            // the inbox holds four
     TEST_ASSERT_EQUAL_UINT32(7, r.link.droppedCommands());
@@ -680,6 +701,7 @@ int main(int, char**) {
     UNITY_BEGIN();
     RUN_TEST(test_connect_sequence_order);
     RUN_TEST(test_stale_retained_command_is_never_delivered);
+    RUN_TEST(test_clear_denied_by_the_broker_lets_the_stale_command_through);
     RUN_TEST(test_retained_idempotent_command_is_delivered_as_command);
     RUN_TEST(test_states_due_10_s_after_connect);
     RUN_TEST(test_ha_online_gives_states_due_after_jitter);
