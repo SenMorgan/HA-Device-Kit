@@ -10,3 +10,8 @@
 #include "hakit/config_check.h"
 #include "hakit/parse.h"
 #include "hakit/json_state.h"
+#include "hakit/restart_reason.h"
+#include "hakit/discovery.h"
+#include "hakit/persist.h"
+
+// Not included here: "hakit/discovery_macros.h" needs the project identity macros first.
