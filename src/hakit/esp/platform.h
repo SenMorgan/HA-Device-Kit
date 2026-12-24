@@ -22,20 +22,20 @@ extern uint32_t _FS_end;
 #include <esp_timer.h>
 #endif
 
+#include "../crash_mark.h"
 #include "../persist.h"
 #include "../restart_reason.h"
 
 namespace hakit {
 namespace esp {
 
+#if defined(ESP32)
 // A token of HA_RESTART_REASON_OPS for the restart that led to this boot.
-inline const char* restartReason() {
-#if defined(ESP8266)
-    return restartReasonFromEsp8266(ESP.getResetInfoPtr()->reason);
-#else
-    return restartReasonFromEsp32(static_cast<int>(esp_reset_reason()));
+inline const char* restartReason() { return restartReasonFromEsp32(static_cast<int>(esp_reset_reason())); }
+
+// The ESP32 reset reason already says "exception" after a panic: nothing to add.
+#define HAKIT_CRASH_MARK_CALLBACK() static_assert(true, "")
 #endif
-}
 
 // Seconds since boot from the 64-bit microsecond clock: no rollover after 49.7 days.
 inline uint32_t uptimeSeconds() {
@@ -76,10 +76,12 @@ void setTcpTimeout(Sock& sock, uint16_t ms) {
 
 constexpr uint32_t kRtcFirstFreeBlock = 32;            // blocks 0..31 belong to eboot (the OTA command)
 constexpr uint32_t kRtcBlocks = 128;                   // 512 bytes in 4-byte blocks
+constexpr uint32_t kRtcCrashMarkBlock = 126;           // the crash mark, blocks 126..127 (crash_mark.h)
 
 // One slot in RTC user memory. Give every user its own range:
 //   RtcStorage safeModeRtc(kRtcFirstFreeBlock, 20);            // blocks 32..36
 //   RtcStorage stateRtc(kRtcFirstFreeBlock + 5, 64);           // blocks 37..52
+// Blocks 126..127 belong to the crash mark in a project with HAKIT_CRASH_MARK_CALLBACK().
 class RtcStorage : public Storage {
 public:
     // offsetBlocks: first 4-byte block, at least kRtcFirstFreeBlock. bytes: a multiple of 4.
@@ -114,6 +116,35 @@ private:
     uint32_t offset_;
     size_t bytes_;
 };
+
+// ---- Restart reason and crash mark -------------------------------------------------------------
+
+// A token of HA_RESTART_REASON_OPS for the restart that led to this boot; "exception" also for a
+// crash that left a crash mark. The mark is consumed by the first call, so every call of one boot
+// gives the same answer. Call it in every boot.
+inline const char* restartReason() {
+    static const char* const reason = [] {
+        RtcStorage mark(kRtcCrashMarkBlock, kCrashMarkBytes);
+        return consumeCrashMark(mark, restartReasonFromEsp8266(ESP.getResetInfoPtr()->reason));
+    }();
+    return reason;
+}
+
+// For custom_crash_callback() only. A project with a callback of its own calls this inside it,
+// instead of writing HAKIT_CRASH_MARK_CALLBACK().
+inline void markCrashFromCallback(const struct rst_info* info) {
+    RtcStorage mark(kRtcCrashMarkBlock, kCrashMarkBytes);
+    markCrash(mark, info->reason);
+}
+
+// Write once, at file scope of ONE .cpp of the project: without it a panic on ESP8266 is reported
+// as "software" and never reaches safe mode. It defines the core's custom_crash_callback(), so a
+// second definition is a compile or link error, never a silent replacement.
+#define HAKIT_CRASH_MARK_CALLBACK()                                                                    \
+    extern "C" void custom_crash_callback(struct rst_info* info, uint32_t, uint32_t) {                 \
+        ::hakit::esp::markCrashFromCallback(info);                                                     \
+    }                                                                                                  \
+    static_assert(true, "")
 
 // ---- Flash sectors for settings ---------------------------------------------------------------
 

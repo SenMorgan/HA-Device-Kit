@@ -24,6 +24,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Persistence: `Storage`, `BufferStorage`, `loadBlob`, `saveBlob`; ESP glue in `esp/platform.h`
   with `RtcStorage` and a `FlashStorage` whose sectors are a parameter; `eraseStorage` to free a
   storage for a new magic.
+- `HAKIT_CRASH_MARK_CALLBACK()` and `crash_mark.h`: on ESP8266 a panic, `abort`, failed assert or
+  failed `new` is reported as `exception` and counts towards safe mode instead of looking like a
+  deliberate restart.
 - Example firmware `examples/mains_minimal` with compile checks for ESP8266 and ESP32.
 - Experiments for a restored registry entry, hourly and sum statistics, a user-enabled
   diagnostic and the device's area across a migration.

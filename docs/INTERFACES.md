@@ -70,7 +70,10 @@ Minimum Home Assistant: 2026.12.2. Tested: 2026.12.2 and 2026.12.3.
 13. **First state after a first-ever discovery** needs a pause on a real broker, see
     docs/EXPERIMENTS.md, b4. Class M has it (10 s). Class B: see rule 6.10.
 14. **Do not name a global `link`** (`unistd.h` declares a function of that name).
-15. **Native tests** run with the project root as the working directory; a native environment
+15. **ESP8266: add `HAKIT_CRASH_MARK_CALLBACK();` to one .cpp** (section 3.14). Without it a
+    panic, `abort`, failed assert or failed `new` restarts as `software`, which resets the crash
+    count: a firmware that panics in `setup()` never reaches safe mode.
+16. **Native tests** run with the project root as the working directory; a native environment
     needs `-DUNITY_INCLUDE_DOUBLE` for assertions on `double`.
 
 ## 2. Settings and files of a project
@@ -469,7 +472,7 @@ class SafeModeCounter {
 };
 ```
 
-`watchdog` and `exception` count; `power_on`, `external`, `software`, `deep_sleep` reset;
+`watchdog` and `exception` count (ESP8266: a panic only with the crash mark, section 3.14); `power_on`, `external`, `software`, `deep_sleep` reset;
 `brownout`, `unknown` and `nullptr` do neither. Pattern in safe mode:
 `if (safeMode.safeModeExpired(millis(), 10 * 60000UL)) ESP.restart();` (the `software` restart
 resets the count). What safe mode does (WiFi and OTA only) is project code.
@@ -508,12 +511,15 @@ const char* restartReasonFromEsp32(int espResetReason);
 
 namespace hakit::esp {                               // ESP8266 and ESP32
 const char* restartReason();
+HAKIT_CRASH_MARK_CALLBACK();                         // file scope, one .cpp; empty on ESP32
 uint32_t uptimeSeconds();                            // no rollover after 49.7 days
 void serialNumber(char out[13]);                     // 12 hex digits of the MAC address
 template <class Sock> void setTcpTimeout(Sock& sock, uint16_t ms);
 
 // ESP8266 only
 constexpr uint32_t kRtcFirstFreeBlock = 32;  constexpr uint32_t kRtcBlocks = 128;
+constexpr uint32_t kRtcCrashMarkBlock = 126;         // blocks 126..127, the crash mark
+void markCrashFromCallback(const struct rst_info* info);   // for a project's own custom_crash_callback
 class RtcStorage : public Storage { RtcStorage(uint32_t offsetBlocks, size_t bytes); };
 constexpr size_t kFlashSectorBytes = 4096;
 uint32_t flashSectorOf(const uint32_t* linkerSymbol);
@@ -527,6 +533,22 @@ class FlashStorage : public Storage { FlashStorage(); explicit FlashStorage(cons
 
 On ESP32, flash settings are project code (NVS); `BufferStorage` over an `RTC_NOINIT_ATTR`
 array gives reset-surviving memory.
+
+**Crash mark** (`crash_mark.h`, included by `hakit.h`):
+
+```cpp
+constexpr uint32_t kCrashMarkMagic = 0x484B4331;  constexpr size_t kCrashMarkBytes = 8;
+bool markCrash(Storage& storage, uint32_t reason);                          // writes for 253 and 254 only
+const char* consumeCrashMark(Storage& storage, const char* restartReason);  // once per boot
+```
+
+ESP8266 (core 3.1.2): the SDK records every restart through `system_restart_local()` as
+`software`, except after a software watchdog or a hardware exception (code-read from the SDK's
+disassembly, not run). Panic, `abort`, assert, failed `new` and stack smashing take that way. With
+`HAKIT_CRASH_MARK_CALLBACK()` the crash handler writes the mark, and `restartReason()` of the next
+boot says `exception` and removes it. `ESP.restart()` and an OTA restart leave no mark. A project
+with its own `custom_crash_callback` calls `markCrashFromCallback(info)` inside it; defining both
+is a build error. ESP32 (core 2.0.17) reports `exception` after a panic by itself.
 
 ### 3.15 `testing/*.h` (host tests, namespace `hakit::testing`)
 

@@ -23,6 +23,8 @@
 //
 // Rules:
 //  - "watchdog" and "exception" count as a crash; the count survives in RTC memory.
+//  - ESP8266: a panic, abort, assert or failed new counts only in a project that has
+//    HAKIT_CRASH_MARK_CALLBACK() (esp/platform.h); without it the chip calls them "software".
 //  - "power_on", "external", "software" (also the restart after an OTA update) and "deep_sleep"
 //    reset the count; so does a power cut (RTC memory is lost).
 //  - Any other reason ("brownout", "unknown", a null pointer) neither counts nor resets: a weak

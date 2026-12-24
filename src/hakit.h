@@ -20,6 +20,7 @@
 #include "hakit/freshness_latch.h"
 #include "hakit/wifi_selector.h"
 #include "hakit/safe_mode.h"
+#include "hakit/crash_mark.h"
 #include "hakit/mqtt_port.h"
 #include "hakit/pubsubclient_port.h"
 #include "hakit/mqtt_link.h"
