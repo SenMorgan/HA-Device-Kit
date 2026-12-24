@@ -52,15 +52,10 @@ enum class LinkEvent : uint8_t { None, Connected, Disconnected, Command, StatesD
 template <class Port, class InboxT = Inbox<>>
 class MqttLink {
 public:
-    // config (and everything it points to) must outlive the link.
+    // config (and everything it points to) must outlive the link. It is read when it is used, so
+    // it may be filled after the construction, but before the first poll().
     MqttLink(Port& port, const LinkConfig& config) : port_(port), config_(config) {
         checkPort();
-        stateTopic_[0] = '\0';
-        const char* id = config_.connect.clientId;
-        if (id != nullptr && strlen(id) + sizeof kStateSuffix <= sizeof stateTopic_) {
-            strcpy(stateTopic_, id);
-            strcat(stateTopic_, kStateSuffix);
-        }
     }
 
     // From the client callback. Only copies; "homeassistant/status" is consumed here.
@@ -151,8 +146,9 @@ public:
     // To connect.clientId + "/state", QoS 0, not retained. False if the document is not complete
     // (state.finish() was not called or did not fit) or the write failed.
     bool publishState(const JsonState& state) {
-        return state.ok() && stateTopic_[0] != '\0' &&
-               publish(stateTopic_, reinterpret_cast<const uint8_t*>(state.c_str()), state.length(), false);
+        char topic[kStateTopicSize];
+        return state.ok() && stateTopic(topic) &&
+               publish(topic, reinterpret_cast<const uint8_t*>(state.c_str()), state.length(), false);
     }
 
     // The same, but only when the port can take the packet without waiting (Port::canPublishNow).
@@ -165,8 +161,9 @@ public:
                port_.publish(topic, payload, length, retain);
     }
     bool publishStateIfIdle(const JsonState& state) {
-        return state.ok() && stateTopic_[0] != '\0' &&
-               publishIfIdle(stateTopic_, reinterpret_cast<const uint8_t*>(state.c_str()), state.length(), false);
+        char topic[kStateTopicSize];
+        return state.ok() && stateTopic(topic) &&
+               publishIfIdle(topic, reinterpret_cast<const uint8_t*>(state.c_str()), state.length(), false);
     }
 
     // "offline" retained + clean disconnect; stays down until resume() (before a restart or an
@@ -198,6 +195,17 @@ public:
     uint32_t droppedCommands() const { return inbox_.dropped(); }
 
 private:
+    static constexpr size_t kStateTopicSize = 48;      // slug (at most 40 characters) + "/state"
+
+    // connect.clientId + "/state". False without a client id, or when it is too long.
+    bool stateTopic(char (&topic)[kStateTopicSize]) const {
+        const char* id = config_.connect.clientId;
+        if (id == nullptr || strlen(id) + sizeof kStateSuffix > sizeof topic) return false;
+        strcpy(topic, id);
+        strcat(topic, kStateSuffix);
+        return true;
+    }
+
     enum class State : uint8_t { Stopped, Idle, Connecting, Announcing, Connected };
 
     static constexpr char kStateSuffix[] = "/state";
@@ -258,7 +266,6 @@ private:
     State state_ = State::Idle;
     bool failPending_ = false;
     bool haOnline_ = false;
-    char stateTopic_[48];                              // slug (at most 40 characters) + "/state"
 };
 
 template <class Port, class InboxT> constexpr char MqttLink<Port, InboxT>::kStateSuffix[];

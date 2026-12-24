@@ -813,6 +813,23 @@ void test_stale_retained_cover_position_is_cleared_and_never_delivered() {
     TEST_ASSERT_NULL(r.broker.retained("dev/cover/position/set"));
 }
 
+// examples/mains_minimal fills the config in setup(), after the global link was constructed.
+void test_state_is_published_when_the_config_is_filled_after_construction() {
+    Rig r;
+    LinkConfig config;
+    Link link(r.port, config);
+    config = makeConfig(nullptr);
+    TEST_ASSERT_EQUAL(LinkEvent::Connected, link.poll(0, true, true));
+    char buffer[32];
+    hakit::JsonState state(buffer, sizeof buffer);
+    state.integer("rssi", -61);
+    TEST_ASSERT_TRUE(state.finish());
+    TEST_ASSERT_TRUE(link.publishState(state));
+    TEST_ASSERT_EQUAL_STRING("dev/state", r.broker.log.back().topic.c_str());
+    TEST_ASSERT_TRUE(link.publishStateIfIdle(state));
+    TEST_ASSERT_EQUAL_STRING("dev/state", r.broker.log.back().topic.c_str());
+}
+
 int main(int, char**) {
     UNITY_BEGIN();
     RUN_TEST(test_connect_sequence_order);
@@ -855,5 +872,6 @@ int main(int, char**) {
     RUN_TEST(test_network_loss_drops_the_connection_and_the_queued_command);
     RUN_TEST(test_brief_network_loss_reconnects_after_the_pause);
     RUN_TEST(test_stale_retained_cover_position_is_cleared_and_never_delivered);
+    RUN_TEST(test_state_is_published_when_the_config_is_filled_after_construction);
     return UNITY_END();
 }
