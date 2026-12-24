@@ -175,3 +175,26 @@ def test_version_of_a_project_define(tmp_path):
 def test_the_kit_versions_agree():
     result = run("check_version.py", "--tag", "v1.0.0", "--kit", "--root", str(TOOLS.parent))
     assert result.returncode == 0, result.stdout
+
+
+NOT_SECRETS = [
+    ("platformio.ini", "; one value goes into the define and into --auth for the upload."),
+    ("tools/helper.py", 'problems.append("--auth does not carry the override value")'),
+    ("tools/helper.py", 'if f"--auth={OTA}" not in upload:'),
+    ("tools/helper.py", "if not any(f'-DOTA_" + PW + "=\"{OTA}\"' in flag for flag in flags):"),
+    ("tools/helper.py", "for added in (EXTRA, '-DWIFI_SSID=\"***\"'):"),
+    ("tests/test_x.py", "track(repo, 'x.example', \"build_flags =\\n    '-DWIFI_SSID=\\\"***\\\"'\\n\")"),
+    ("README.md", "Pass the password with `--auth=${override.ota_password}`, never as a literal."),
+]
+
+
+@pytest.mark.parametrize("name,text", NOT_SECRETS, ids=[f"{n}-{i}" for i, (n, _) in enumerate(NOT_SECRETS)])
+def test_prose_and_code_about_settings_pass(tmp_git_repo, name, text):
+    track(tmp_git_repo, name, text + "\n")
+    result = run("check_secrets.py", str(tmp_git_repo))
+    assert result.returncode == 0, result.stdout + result.stderr
+
+
+def test_the_kit_itself_is_clean():
+    result = run("check_secrets.py", str(TOOLS.parent))
+    assert result.returncode == 0, result.stdout + result.stderr

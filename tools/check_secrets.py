@@ -16,8 +16,11 @@ Findings:
   - a literal value for a setting whose name contains PASSWORD or SSID, written as a build flag
     (-DNAME=value), as a #define with a string, or as "name = value" / "name: value" in an .ini,
     .example or YAML file;
-  - a literal value after --auth.
-Accepted as "no value": nothing, "***", a ${section.option} interpolation, a YAML !secret.
+  - a literal value after --auth= anywhere, and after "--auth <value>" (also on the next line)
+    in an .ini, .example or YAML file.
+Accepted as "no value": nothing, a value that begins with "***", an interpolation (${section.option},
+or a {name} field of a format string in source code), a YAML !secret. Comment lines of
+configuration files are not read.
 """
 
 from __future__ import annotations
@@ -35,8 +38,9 @@ _NAME = r"[A-Za-z0-9_]*(?:PASSWORD|SSID)[A-Za-z0-9_]*"
 _BUILD_FLAG = re.compile(rf"-D\s*({_NAME})=(\S*)", re.IGNORECASE)
 _DEFINE = re.compile(rf"^\s*#\s*define\s+({_NAME})\s+(\".*)$", re.IGNORECASE)
 _OPTION = re.compile(rf"^\s*(?:-\s+)?({_NAME})\s*[=:]\s*(.*)$", re.IGNORECASE)
-_AUTH = re.compile(r"--auth(?:=|\s+|$)(\S*)")
-_INTERPOLATION = re.compile(r"\$\{[^{}]+\}")
+_AUTH_EQUALS = re.compile(r"--auth[=](\S*)")
+_AUTH_SPACED = re.compile(r"--auth(?:\s+|$)(\S*)")      # configuration files only: prose says "--auth for ..."
+_INTERPOLATION = re.compile(r"\$?\{[^{}]+\}")
 
 
 def is_placeholder(value: str) -> bool:
@@ -45,10 +49,11 @@ def is_placeholder(value: str) -> bool:
     if value.startswith("!secret"):
         return True
     value = _INTERPOLATION.sub("", value)
+    value = re.sub(r"\\[nrt]", "", value)               # an escape sequence at the end of a string in source code
     value = re.sub(r"[\"'\\\s]", "", value)
-    if value[:1] in ("#", ";"):                        # only a comment follows
+    if value[:1] in ("#", ";") or value.startswith("***"):     # only a comment follows; the placeholder
         return True
-    return value.strip("().,;`") in ("", "***")        # also "-DNAME=" quoted in a sentence of documentation
+    return value.strip("().,;:`[]") == ""              # "-DNAME=" quoted in a sentence, or the end of a code line
 
 
 def scan_text(name: str, text: str) -> list[tuple[int, str]]:
@@ -57,18 +62,21 @@ def scan_text(name: str, text: str) -> list[tuple[int, str]]:
     config = name.lower().endswith(CONFIG_SUFFIXES)
     lines = text.splitlines()
     for number, line in enumerate(lines, start=1):
+        if config and line.lstrip().startswith(("#", ";")):
+            continue
         hits: list[tuple[str, str]] = [(m.group(1), m.group(2)) for m in _BUILD_FLAG.finditer(line)]
         define = _DEFINE.match(line)
         if define:
             hits.append((define.group(1), define.group(2)))
-        for auth in _AUTH.finditer(line):
+        hits.extend(("--auth", auth.group(1)) for auth in _AUTH_EQUALS.finditer(line))
+        for auth in _AUTH_SPACED.finditer(line) if config else ():
             value = auth.group(1)
             if not value and auth.end() == len(line.rstrip()) and number < len(lines):
                 value = lines[number].strip()          # "--auth" and its value on two lines of upload_flags
             hits.append(("--auth", value))
         if config and not hits:
             option = _OPTION.match(line)
-            if option and not line.lstrip().startswith(("#", ";")):
+            if option:
                 hits.append((option.group(1), option.group(2)))
         for setting, value in hits:
             if not is_placeholder(value):
