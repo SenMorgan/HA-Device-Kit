@@ -19,7 +19,7 @@ public name), `docs/EXPERIMENTS.md` (what Home Assistant really does and how it 
 | `contract/hakit_contract/` | Python: contract loader, lint, standard tests, replay, pytest plugin |
 | `contract/experiments/`, `contract/tests/` | experiments against Home Assistant core; tests of the harness itself |
 | `testbed/` | isolated Home Assistant + Mosquitto for the migration rehearsal |
-| `tools/` | `check_secrets.py`, `check_version.py`, `check_template.py` |
+| `tools/` | `check_secrets.py`, `check_version.py`, `check_template.py`, `flash_image.py` (OTA upload of a prebuilt image, e.g. a rollback) |
 | `templates/` | files a project copies |
 | `.github/workflows/` | `ci.yml` (this repository), `device-ci.yml` (reusable, called by projects) |
 

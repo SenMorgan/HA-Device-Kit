@@ -76,7 +76,28 @@ Minimum Home Assistant: 2026.12.2. Tested: 2026.12.2 and 2026.12.3.
     Even with it, safe mode does not catch a panic in a global constructor or in `setup()` before
     `SafeModeCounter::begin()`, nor crashes that come later than `stableAfterMs` (default 60 s)
     after the boot: the count is cleared by then and never accumulates.
-16. **Native tests** run with the project root as the working directory; a native environment
+16. **One task, from `loop()` or `setup()`.** `poll`, `publish*`, `onMessage*` and `goOffline` must not be
+    called from a `Ticker`, an `os_timer`, an asynchronous web handler or an interrupt. On ESP8266
+    a socket write that has to wait yields, and a yield outside the main loop is a panic; on ESP32
+    it is a data race. Set a flag there and act on it in `loop()`.
+17. **The client callback only calls `onMessage`.** PubSubClient has one buffer for both directions:
+    a publish inside the callback overwrites the topic and payload being read, and `goOffline()`
+    closes the socket under `loop()`. The payload is not terminated: `strcmp` on it, or writing
+    `payload[length] = 0`, works by luck or runs past the buffer. `command()` is a terminated copy.
+18. **What a pointer points to must outlive the link:** the arrays, strings and the
+    `DiscoverySource` in `LinkConfig`, and the host name given to `PubSubClientPort::begin`
+    (PubSubClient 2.8.0 keeps the pointer, PubSubClient3 copies the text). No `String::c_str()` of
+    a temporary, no local buffer.
+19. **These objects are global or static, never local.** `MqttLink` with the default inbox takes about
+    1.3 KB and one `Message` about 240 bytes; the ESP8266 has 4 KB of stack in all.
+20. **`poll(now, networkUp, mayBlock)`** takes two `bool` next to each other: swapped arguments
+    compile. The network comes first.
+21. **Return values are `[[nodiscard]]`** where ignoring them loses something: a command, a failed
+    store, an unsent message. Write `(void)` in front where nothing can be done about it.
+22. **The CONNECT packet must fit the client buffer** (256 bytes by default): 15 bytes, plus 2 and the
+    length for each of client id, will topic, `offline`, user and password. With a 40-character
+    slug that leaves about 90 characters for the password; otherwise call `setBufferSize`.
+23. **Native tests** run with the project root as the working directory; a native environment
     needs `-DUNITY_INCLUDE_DOUBLE` for assertions on `double`.
 
 ## 2. Settings and files of a project
@@ -268,8 +289,8 @@ as it is.
 class JsonState {
     JsonState(char* buffer, size_t size);
     JsonState& num(const char* key, float value, uint8_t decimals);    // NaN or infinite -> null
-    JsonState& integer(const char* key, long value);
-    JsonState& uinteger(const char* key, unsigned long value);
+    JsonState& integer(const char* key, long value);              // uint32_t, float, 64 bits: do not compile
+    JsonState& uinteger(const char* key, unsigned long value);    // float, 64 bits: do not compile
     JsonState& str(const char* key, const char* value);                // nullptr -> null; escapes
     JsonState& null(const char* key);
     bool finish();                     // false: it did not fit
@@ -348,6 +369,7 @@ template <size_t Capacity = 4, size_t MaxTopic = 96, size_t MaxPayload = 128> cl
 struct ConnectOptions { const char* clientId; const char* user; const char* password;
                         const char* willTopic; const char* willPayload; };    // all default nullptr
 enum class PortState : uint8_t { Disconnected, Connecting, Connected };
+// clientId is mandatory; a willTopic without willPayload announces "offline"
 size_t publishPacketSize(const char* topic, size_t payloadLength);            // 7 + topic + payload
 ```
 
@@ -410,6 +432,7 @@ template <class Port, class InboxT = Inbox<>> class MqttLink {
     bool connected() const;
     bool publish(const char* topic, const char* payload, bool retain = false);
     bool publish(const char* topic, const uint8_t* payload, size_t length, bool retain);
+    // publish and publishIfIdle (topic, text, length) do not compile: the length would mean "retain"
     bool publishState(const JsonState& state);                      // to <clientId>/state, not retained
     bool publishIfIdle(const char* topic, const char* payload, bool retain = false);
     bool publishIfIdle(const char* topic, const uint8_t* payload, size_t length, bool retain);
@@ -441,7 +464,10 @@ template <class T> bool saveBlob(Storage& storage, uint32_t magic, uint16_t vers
 bool eraseStorage(Storage& storage);                // invalidates all slots; false: a write failed
 ```
 
-`T` is trivially copyable; a slot needs `sizeof(T) + 16` bytes. `saveBlob` writes nothing when
+`T` is trivially copyable; a slot needs `sizeof(T) + 16` bytes. `T` has at most
+`HAKIT_MAX_BLOB_BYTES` (default 1024; a larger type does not compile), because both functions hold a
+copy on the stack: `sizeof(T) + 16` bytes, and 256 more while they look at another blob. The ESP8266
+has 4 KB of stack. A project raises the limit as a build flag, for all files alike. `saveBlob` writes nothing when
 the stored bytes are identical, and returns false when a write failed or a slot holds an intact
 blob of another magic.
 
@@ -452,9 +478,9 @@ project owns, once:
   does not return `Ok`;
 - RTC memory (no wear): at boot, whenever `loadBlob` with the current magic and version does not
   return `Ok`;
-- `SafeModeCounter` swallows a failed store, so a foreign blob silently disables safe mode. Before
+- `SafeModeCounter`: a foreign blob disables safe mode, `storageOk()` is then false. Before
   `begin()`: `uint32_t record; if (loadBlob(rtc, SafeModeCounter::kMagic,
-  SafeModeCounter::kVersion, record) != LoadResult::Ok) eraseStorage(rtc);`
+  SafeModeCounter::kVersion, record) != LoadResult::Ok) (void)eraseStorage(rtc);`
 
 A damaged header that carries the right magic, another version and a length above 240 bytes (and
 not that of `T`) loads as `VersionMismatch`, not `Corrupt`: a longer blob of another version is
@@ -471,10 +497,15 @@ class SafeModeCounter {
     void poll(uint32_t now);
     void clear();
     bool safeModeExpired(uint32_t now, uint32_t afterMs) const;
+    bool storageOk() const;                                 // after begin(): the count can be kept
     bool safeMode() const;
     uint8_t crashBoots() const;
 };
 ```
+
+`storageOk()` false means that safe mode will never be entered: the storage is too small, not ready
+or holds a blob of another magic, or a write failed. Check it after `begin()` and report it.
+`examples/mains_minimal/main.cpp` shows the whole pattern.
 
 `watchdog` and `exception` count (ESP8266: a panic only with the crash mark, section 3.14); `power_on`, `external`, `software`, `deep_sleep` reset;
 `brownout`, `unknown` and `nullptr` do neither. Pattern in safe mode:
@@ -525,6 +556,7 @@ template <class Sock> void setTcpTimeout(Sock& sock, uint16_t ms);
 constexpr uint32_t kRtcFirstFreeBlock = 32;  constexpr uint32_t kRtcBlocks = 128;
 constexpr uint32_t kRtcCrashMarkBlock = 126;         // blocks 126..127, the crash mark
 constexpr bool isProjectRtcRange(uint32_t offsetBlocks, size_t bytes);   // blocks 32..125; else RtcStorage has capacity 0
+HAKIT_RTC_RANGE_CHECK(offsetBlocks, bytes);          // file scope (rtc_layout.h): such a range stops the build instead
 void markCrashFromCallback(const struct rst_info* info);   // for a project's own custom_crash_callback
 class RtcStorage : public Storage { RtcStorage(uint32_t offsetBlocks, size_t bytes); };
 constexpr size_t kFlashSectorBytes = 4096;
@@ -533,7 +565,8 @@ uint32_t eepromSector();
 struct FlashRegion { uint32_t firstSector; uint8_t sectorCount; bool allowFilesystemSpace; };
 FlashRegion defaultFlashRegion();                    // the EEPROM sector and the one below it
 FlashRegion belowEepromFlashRegion();                // the two sectors below it; no filesystem
-class FlashStorage : public Storage { FlashStorage(); explicit FlashStorage(const FlashRegion&); bool begin(); };
+class FlashStorage : public Storage { FlashStorage(); explicit FlashStorage(const FlashRegion&);
+                                      bool begin(); };   // false, or not called: loads Empty, saves nothing
 }
 ```
 
@@ -625,7 +658,8 @@ fake is being (`wholePacketMustFitBuffer`).
 
 `matchesGolden`: byte comparison with a file that ends in one line feed; `HAKIT_UPDATE_GOLDEN=1`
 rewrites it; `HAKIT_PROJECT_DIR` is the base of relative paths. What the fakes do not model is
-listed in docs/EXPERIMENTS.md.
+listed in docs/EXPERIMENTS.md. `FakePubSubClient` refuses a CONNECT with a null client id or will
+message, or one that does not fit `bufferSize`; the byte behind a received payload is not 0.
 
 ## 4. Contract harness (`hakit_contract`, Python)
 

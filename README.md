@@ -13,7 +13,9 @@ Assistant devices (PlatformIO, MQTT device discovery). Home Assistant 2026.12.2 
 
 ## Adopting the kit
 
-1. Follow `docs/MIGRATION-CHECKLIST.md` from section 1.
+1. A device that Home Assistant already knows: follow `docs/MIGRATION-CHECKLIST.md` from section 1. A
+   new device has no old contract to keep: start at section 2 and leave out what concerns
+   `HA_OID_`, old topics and the rehearsal.
 2. Copy `templates/platformio.ini`, `templates/platformio_override.ini.example`,
    `templates/gitignore` (as `.gitignore`), `templates/ci.yml` (as `.github/workflows/ci.yml`) and
    `templates/contract/`. The library line is
@@ -26,7 +28,13 @@ Assistant devices (PlatformIO, MQTT device discovery). Home Assistant 2026.12.2 
 3. Copy `platformio_override.ini.example` to `platformio_override.ini` (git-ignored) and fill it
    in. It only adds flags to the tracked ones; one `ota_password` value feeds the firmware and
    the upload (`--host_port=41000` is always passed, so a firewall rule can name the port).
-4. Write the device on the kit: `examples/mains_minimal/` is the model.
+4. Write the device on the kit: `examples/mains_minimal/` is the model, safe mode included. The
+   example keeps `def.h` next to `main.cpp`; a project keeps it in `lib/defs/`, where the reusable
+   workflow looks for the version (otherwise set its input `version_file`).
+5. Write the native golden test, without which `contract/discovery.json` does not exist and
+   `pio test -e native` has nothing to run: `test_discovery_matches_golden` in
+   `test/test_scenario_mains/test_main.cpp`, with the path `contract/discovery.json`. Create the
+   file with `HAKIT_UPDATE_GOLDEN=1` (`docs/INTERFACES.md`, section 2.4).
 
 ## The library
 
