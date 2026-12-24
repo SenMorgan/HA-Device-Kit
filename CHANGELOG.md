@@ -6,6 +6,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.0.0] - 2026-12-25
+
+The first release. "Changed" lists what differs from the untagged versions projects were built on.
+
 ### Added
 
 - Contract-test environment (`contract/`) on `pytest-homeassistant` and the experiments that settle
@@ -42,6 +46,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Project templates: `platformio.ini` with an `[override]` section that adds flags and feeds the
   OTA password to the firmware and to `--auth` from one value, the override example, `.gitignore`,
   the CI caller and the contract folder.
+- `SafeModeCounter::storageOk()`: false when the crash count cannot be kept (storage too small, not
+  ready, occupied by another blob, write failed), in which case safe mode is never entered.
+- `HAKIT_RTC_RANGE_CHECK(offsetBlocks, bytes)`: a wrong RTC range stops the build.
+- Safe mode in the example firmware.
+- `tools/flash_image.py`: uploads a prebuilt image (a rollback) over ArduinoOTA. It takes the core
+  folder from PlatformIO, refuses an image for the other chip and keeps the OTA password off the
+  command line.
+- `tools/check_secrets.py`: waivers in `.check-secrets-allow`, each bound to one file, one setting
+  and the digest of one value.
 - `docs/INTERFACES.md`, `docs/MIGRATION-CHECKLIST.md`, `CLAUDE.md`.
 - `SafeModeCounter::safeModeExpired`; `WifiSelector::giveUp`, `shouldRetryPreferred`,
   `retryPreferred`; a third parameter of `PubSubClientPort::begin` for the MQTT timeout;
@@ -66,5 +79,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `StateFilter`: a threshold of zero or less means "any difference", not "always due".
 - `publishIfIdle` is a compile error where the socket cannot report its free send buffer
   (Arduino-ESP32 2.0.x) unless `HAKIT_ALLOW_BLOCKING_PUBLISH_IF_IDLE` is defined.
+- `publish` and `publishIfIdle` with a text and a length do not compile: the length was taken for
+  `retain`. `JsonState::integer` and `uinteger` refuse types that would lose their value.
+- `loadBlob` and `saveBlob` refuse types above `HAKIT_MAX_BLOB_BYTES` (default 1024): they are copied
+  to the stack.
+- Return values whose loss matters are `[[nodiscard]]` (a warning where they are ignored).
+- `PubSubClientPort`: a will without a payload says `offline`; without a client id no connection is
+  attempted. Before, the device never connected or crashed.
+- `FakePubSubClient` refuses a CONNECT the real client cannot send (null strings, larger than the
+  buffer) and a streamed publish without a fitting topic; a received payload is not terminated.
+- `check_secrets.py` also sees a value in parentheses, in braces and behind a line continuation.
+- CI: the checkout token is not kept on disk, jobs end after 30 minutes.
 - The fakes follow the real client and broker more closely: 1072 writable bytes, PubSubClient3
   buffer behaviour by default, `connect()` while connected, oversized incoming packets dropped.
