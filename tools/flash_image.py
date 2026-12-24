@@ -3,11 +3,13 @@
 
 `pio run -t nobuild -t upload` cannot do this: with espressif8266 4.2.1 it stops with
 "Could not find LD script" before the upload. This tool runs the espota.py of the installed core
-with the settings of a PlatformIO environment. It never prints the OTA password.
+with the settings of a PlatformIO environment. It never prints the OTA password and does not put
+it on a command line (the process list).
 
     python flash_image.py -e d1_mini-OTA --ip <DEVICE_IP> firmware.bin [--sha256 HEX] [--dry-run]
 
-Run it in the project folder. Exit code 0: the device confirmed the image.
+Run it in the project folder. Exit code 0: the device confirmed the image. Always pass --sha256 for
+a rollback: the other checks only tell an ESP8266 image from an ESP32 one.
 """
 import argparse
 import hashlib
@@ -17,6 +19,11 @@ import re
 import shutil
 import subprocess
 import sys
+
+# The first segment of an ESP32 application begins with its description (esp_app_desc_t), behind
+# 24 + 8 bytes of headers. An ESP8266 image has code or data there.
+ESP32_APP_MAGIC = bytes.fromhex("3254cdab")
+ESP32_APP_MAGIC_AT = 32
 
 FRAMEWORKS = {
     "espressif8266": "framework-arduinoespressif8266",
@@ -51,19 +58,98 @@ def env_options(name):
 
 
 def parse_flags(flags):
-    """-> (OTA password or None, host port or None) from upload_flags."""
-    if isinstance(flags, str):
-        flags = flags.split("\n")
-    text = [part.strip() for part in flags or [] if part.strip()]
-    auth = port = None
-    for flag in text:
-        match = re.match(r"(?:--auth|-a)[=\s]\s*(.+)$", flag)
-        if match:
-            auth = match.group(1).strip().strip('"')
-        match = re.match(r"(?:--host_port|-P)[=\s]\s*(\d+)$", flag)
-        if match:
-            port = match.group(1)
-    return auth, port
+    """-> (OTA password, host port, device port) from upload_flags, None for what is missing.
+
+    One flag per line or several on one line; the value behind "=", a space or a line break.
+    """
+    if not isinstance(flags, str):
+        flags = "\n".join(flags or [])
+    auth = host_port = device_port = None
+    # A new flag begins at a "-" behind white space; anything else belongs to the value.
+    for flag in re.split(r"\s+(?=--?[A-Za-z])", flags.strip()):
+        match = re.match(r"(--?[A-Za-z_]+)[=\s]\s*(.+)$", flag, re.DOTALL)
+        if not match:
+            continue
+        name, value = match.group(1), match.group(2).strip().strip('"')
+        if name in ("--auth", "-a"):
+            auth = value
+        elif name in ("--host_port", "-P"):
+            host_port = value
+        elif name in ("--port", "-p"):
+            device_port = value
+    for port in (host_port, device_port):
+        if port is not None and not port.isdigit():
+            sys.exit("a port in upload_flags is not a number")
+    return auth, host_port, device_port
+
+
+# Runs in PlatformIO's own Python. Two versions of one framework can be installed side by side, and
+# platform_packages can name another one: only PlatformIO knows the folder of this environment. The
+# platform's own platform.py is not loaded, so nothing is installed or changed.
+PACKAGE_DIR_SCRIPT = """
+import json, os, sys
+from platformio.package.manager.platform import PlatformPackageManager
+from platformio.platform.base import PlatformBase
+request = json.load(sys.stdin)
+package = PlatformPackageManager().get_package(request["platform"])
+answer = {}
+if package:
+    platform = PlatformBase(os.path.join(package.path, "platform.json"))
+    platform._custom_packages = request["platform_packages"]
+    answer["name"] = platform.name
+    framework = request["frameworks"].get(platform.name)
+    if framework in platform.packages:
+        answer["dir"] = platform.get_package_dir(framework)
+print("\\n" + json.dumps(answer))
+"""
+
+
+def framework_dir(options):
+    """-> (platform name, folder of the Arduino core this environment builds with)."""
+    info = subprocess.run([find_pio(), "system", "info", "--json-output"],
+                          capture_output=True, text=True, encoding="utf-8")
+    try:
+        python = json.loads(info.stdout)["python_exe"]["value"]
+    except (ValueError, KeyError, TypeError):
+        sys.exit("cannot ask PlatformIO for its Python")
+    packages = options.get("platform_packages") or []
+    if isinstance(packages, str):
+        packages = [line.strip() for line in packages.split("\n") if line.strip()]
+    request = {"platform": options.get("platform") or "", "platform_packages": packages, "frameworks": FRAMEWORKS}
+    run = subprocess.run([python, "-c", PACKAGE_DIR_SCRIPT], input=json.dumps(request),
+                         capture_output=True, text=True, encoding="utf-8")
+    try:
+        answer = json.loads(run.stdout.strip().split("\n")[-1])
+    except ValueError:
+        sys.exit("cannot ask PlatformIO for the framework of this environment")
+    if not answer:
+        sys.exit("the platform of this environment is not installed, build the project once")
+    if answer["name"] not in FRAMEWORKS:
+        sys.exit("unsupported platform")
+    if not answer.get("dir"):
+        sys.exit("the Arduino core of this environment is not installed, build the project once")
+    return answer["name"], answer["dir"]
+
+
+# espota.py takes the password only as an argument. It gets one inside its own process: the
+# arguments of a process are readable by other programs and end up in audit logs, standard input not.
+RUN_ESPOTA = """
+import json, runpy, sys
+sys.argv = json.loads(sys.stdin.readline())
+runpy.run_path(sys.argv[0], run_name="__main__")
+"""
+
+
+def run_espota(espota, arguments):
+    return subprocess.run([sys.executable, "-X", "utf8", "-c", RUN_ESPOTA], input=json.dumps([espota] + arguments).encode("ascii"),
+                          stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+
+
+def mask(text, secret):
+    """text without the secret, also where it was printed escaped."""
+    for form in sorted({secret, repr(secret)[1:-1], ascii(secret)[1:-1], json.dumps(secret)[1:-1]}, key=len, reverse=True):
+        text = text.replace(form, "***")
+    return text
 
 
 def main():
@@ -85,24 +171,27 @@ def main():
         sys.exit("the checksum differs from the expected one, nothing uploaded")
 
     options = env_options(args.environment)
-    platform = re.split(r"[@/ ]", str(options.get("platform", "")).replace("platformio/", ""))[0]
-    if platform not in FRAMEWORKS:
-        sys.exit("unsupported platform")
-    espota = os.path.join(core_dir(), "packages", FRAMEWORKS[platform], "tools", "espota.py")
+    platform, framework = framework_dir(options)
+    if (data[ESP32_APP_MAGIC_AT:ESP32_APP_MAGIC_AT + 4] == ESP32_APP_MAGIC) != (platform == "espressif32"):
+        sys.exit("the image is not for the %s of this environment, nothing uploaded" % platform)
+    espota = os.path.join(framework, "tools", "espota.py")
     if not os.path.isfile(espota):
         sys.exit("espota.py not found, build the project once")
-    auth, port = parse_flags(options.get("upload_flags"))
-    print("environment %s, password set: %s, host port: %s" % (args.environment, bool(auth), port))
+    auth, host_port, device_port = parse_flags(options.get("upload_flags"))
+    print("environment %s, core %s, password set: %s, host port: %s, device port: %s"
+          % (args.environment, os.path.basename(framework), bool(auth), host_port, device_port or "default"))
     if not auth:
         sys.exit("no OTA password in upload_flags of this environment")
     if args.dry_run:
         return 0
 
-    command = [sys.executable, espota, "-i", args.ip, "-f", args.image, "--auth=" + auth]
-    if port:
-        command.append("--host_port=" + port)
-    run = subprocess.run(command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
-    output = run.stdout.decode("utf-8", "replace").replace(auth, "***")
+    arguments = ["-i", args.ip, "-f", args.image, "--auth=" + auth]
+    if host_port:
+        arguments.append("--host_port=" + host_port)
+    if device_port:
+        arguments.append("--port=" + device_port)
+    run = run_espota(espota, arguments)
+    output = mask(run.stdout.decode("utf-8", "replace"), auth)
     print(output.strip()[-600:])
     print("espota exit code %d" % run.returncode)
     return run.returncode
