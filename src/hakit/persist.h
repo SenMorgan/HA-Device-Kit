@@ -15,6 +15,12 @@
 // does not hold the newest valid copy, so a power cut during the write leaves the previous value
 // readable. A save of identical bytes writes nothing (no flash wear on every boot).
 //
+// ONE STORAGE HOLDS ONE BLOB (one magic). Both slots belong to it: that is what makes a save
+// atomic. A second kind of data needs a storage of its own (another flash region, another RTC
+// offset; SafeModeCounter counts as a second kind). saveBlob refuses to write, and returns false,
+// when a slot holds an intact blob of another magic. This check covers foreign blobs of up to
+// 240 payload bytes; garbage, erased flash and a damaged foreign blob do not block saving.
+//
 // The payload is the object's memory image: T must be trivially copyable, and its padding bytes
 // are part of the image. Fill a struct with memset(&s, 0, sizeof s) before setting its fields,
 // otherwise "identical" values may differ in their padding and be written again.
@@ -74,7 +80,7 @@ namespace detail {
 
 constexpr size_t kBlobHeader = 16;
 
-enum class SlotKind : uint8_t { Empty, Corrupt, Valid, OtherVersion };
+enum class SlotKind : uint8_t { Empty, Corrupt, Valid, OtherVersion, Foreign };
 
 struct SlotInfo {
     SlotKind kind;
@@ -119,7 +125,11 @@ inline SlotInfo readSlot(Storage& storage, uint8_t slot, uint32_t magic, uint16_
     SlotInfo info = {SlotKind::Corrupt, 0};
     if (!storage.read(slot, image, kBlobHeader + payloadLength)) return info;
     if (getLe32(image) != magic) {
-        info.kind = SlotKind::Empty;
+        // An intact blob of another magic is somebody else's data, anything else is free space.
+        const size_t storedLength = getLe16(image + 6);
+        const bool foreign = storedLength <= kVerifiableOtherLength &&
+                             otherLengthIsPlausible(storage, slot, storedLength, getLe32(image + 12));
+        info.kind = foreign ? SlotKind::Foreign : SlotKind::Empty;
         return info;
     }
     info.sequence = getLe32(image + 8);
@@ -153,7 +163,7 @@ LoadResult loadBlob(Storage& storage, uint32_t magic, uint16_t version, T& out) 
     uint32_t bestSequence = 0;
     for (uint8_t slot = 0; slot < storage.slots(); ++slot) {
         const detail::SlotInfo info = detail::readSlot(storage, slot, magic, version, image, sizeof(T));
-        sawMagic = sawMagic || info.kind != detail::SlotKind::Empty;
+        sawMagic = sawMagic || (info.kind != detail::SlotKind::Empty && info.kind != detail::SlotKind::Foreign);
         sawOtherVersion = sawOtherVersion || info.kind == detail::SlotKind::OtherVersion;
         if (info.kind == detail::SlotKind::Valid && (!found || detail::newer(info.sequence, bestSequence))) {
             found = true;
@@ -168,8 +178,9 @@ LoadResult loadBlob(Storage& storage, uint32_t magic, uint16_t version, T& out) 
 
 // Writes the slot that does not hold the newest valid copy, with sequence + 1. Writes nothing and
 // returns true when the newest valid copy already holds identical bytes. A copy with another
-// version is kept until a second save needs its slot. False: the write failed or T does not fit;
-// the previous value, if any, is still loadable.
+// version is kept until a second save needs its slot. False: the write failed, T does not fit, or
+// the storage holds a blob of another magic (see the top of this file); the previous value, if
+// any, is still loadable.
 template <class T>
 bool saveBlob(Storage& storage, uint32_t magic, uint16_t version, const T& value) {
     static_assert(__is_trivially_copyable(T), "saveBlob needs a trivially copyable type");
@@ -183,6 +194,7 @@ bool saveBlob(Storage& storage, uint32_t magic, uint16_t version, const T& value
     bool newestIdentical = false, anySequence = false;
     for (uint8_t slot = 0; slot < slots; ++slot) {
         const detail::SlotInfo info = detail::readSlot(storage, slot, magic, version, image, sizeof(T));
+        if (info.kind == detail::SlotKind::Foreign) return false;      // not ours to overwrite
         if (info.kind == detail::SlotKind::Valid || info.kind == detail::SlotKind::OtherVersion) {
             if (!anySequence || detail::newer(info.sequence, highestSequence)) highestSequence = info.sequence;
             anySequence = true;

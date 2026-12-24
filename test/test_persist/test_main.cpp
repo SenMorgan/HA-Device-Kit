@@ -293,6 +293,47 @@ void test_sequence_wraps() {
     TEST_ASSERT_EQUAL_UINT32(4, out.a);
 }
 
+// One Storage holds one blob. A second magic on the same storage would otherwise take the "free"
+// slot first and then overwrite the first blob's only copy.
+void test_second_magic_on_the_same_storage_is_refused() {
+    const uint32_t other = 0x504F5331;            // "POS1"
+    FakeFlash flash;
+    TEST_ASSERT_TRUE(saveBlob(flash, M, V, make(1, 2, "set")));
+    const int writes = flash.writeCount;
+    Smaller position = {77};
+    TEST_ASSERT_FALSE(saveBlob(flash, other, 1, position));
+    TEST_ASSERT_EQUAL(writes, flash.writeCount);
+    TEST_ASSERT_EQUAL(LoadResult::Empty, loadBlob(flash, other, 1, position));
+    TEST_ASSERT_TRUE(saveBlob(flash, M, V, make(3, 4, "set")));   // the owner still has both slots
+    TEST_ASSERT_TRUE(saveBlob(flash, M, V, make(5, 6, "set")));
+    TEST_ASSERT_FALSE(saveBlob(flash, other, 1, position));
+    Settings out;
+    TEST_ASSERT_EQUAL(LoadResult::Ok, loadBlob(flash, M, V, out));
+    TEST_ASSERT_EQUAL_UINT32(5, out.a);
+}
+
+void test_second_magic_is_refused_on_a_single_slot_too() {
+    FakeRtc rtc(64);
+    TEST_ASSERT_TRUE(saveBlob(rtc, M, V, make(1, 2, "rtc")));
+    Smaller counter = {9};
+    TEST_ASSERT_FALSE(saveBlob(rtc, 0x534D4331, 1, counter));
+    Settings out;
+    TEST_ASSERT_EQUAL(LoadResult::Ok, loadBlob(rtc, M, V, out));
+    TEST_ASSERT_EQUAL_UINT32(1, out.a);
+}
+
+// Only an intact blob counts as somebody else's data: garbage and a torn foreign write do not
+// lock the storage.
+void test_damaged_foreign_blob_does_not_block_saving() {
+    FakeFlash flash;
+    Smaller position = {77};
+    TEST_ASSERT_TRUE(saveBlob(flash, 0x504F5331, 1, position));
+    flash.raw(0)[16] ^= 0x01;                     // its payload no longer matches its CRC
+    TEST_ASSERT_TRUE(saveBlob(flash, M, V, make(1, 2, "set")));
+    Settings out;
+    TEST_ASSERT_EQUAL(LoadResult::Ok, loadBlob(flash, M, V, out));
+}
+
 int main(int, char**) {
     UNITY_BEGIN();
     RUN_TEST(test_erased_flash_is_empty);
@@ -309,5 +350,8 @@ int main(int, char**) {
     RUN_TEST(test_failed_write_returns_false);
     RUN_TEST(test_single_slot_storage_overwrites);
     RUN_TEST(test_sequence_wraps);
+    RUN_TEST(test_second_magic_on_the_same_storage_is_refused);
+    RUN_TEST(test_second_magic_is_refused_on_a_single_slot_too);
+    RUN_TEST(test_damaged_foreign_blob_does_not_block_saving);
     return UNITY_END();
 }
