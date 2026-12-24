@@ -582,6 +582,13 @@ void test_publish_if_idle_never_blocks() {                        // an actuator
     TEST_ASSERT_FALSE(r.link.publishIfIdle("dev/cover/position", "42", true));
 }
 
+void test_port_sets_the_mqtt_timeout() {
+    Rig r;
+    TEST_ASSERT_EQUAL(3, r.mqtt.socketTimeoutS);  // rule 9.2, set by begin()
+    r.port.begin("broker.invalid", 1883, 1);      // a device that must not wait three seconds in loop()
+    TEST_ASSERT_EQUAL(1, r.mqtt.socketTimeoutS);
+}
+
 void test_inbox_overflow_does_not_block_the_link() {
     Rig r;
     r.run(100);
@@ -725,6 +732,7 @@ int main(int, char**) {
     RUN_TEST(test_publish_state_is_not_retained_and_fails_when_disconnected);
     RUN_TEST(test_publish_overloads);
     RUN_TEST(test_publish_if_idle_never_blocks);
+    RUN_TEST(test_port_sets_the_mqtt_timeout);
     RUN_TEST(test_inbox_overflow_does_not_block_the_link);
     RUN_TEST(test_link_survives_rollover);
     RUN_TEST(test_zero_subscriptions_and_zero_clear_topics);

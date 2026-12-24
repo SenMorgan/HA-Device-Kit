@@ -26,7 +26,11 @@ namespace hakit {
 // Whether the socket class can say how much it takes without blocking.
 //  - ESP8266 WiFiClient::availableForWrite() returns the free TCP send buffer: usable.
 //  - Arduino-ESP32 2.0.x WiFiClient inherits Print::availableForWrite(), which always returns 0:
-//    not usable. There canPublishNow() answers true ("cannot tell") and canTellWritable() false.
+//    not usable. There canPublishNow() cannot be answered, and using it (MqttLink::publishIfIdle)
+//    is a compile error: a write on that core can block for about 10 s (ten one-second select
+//    retries) and a host name lookup for about 14 s, so "publish only if it cannot block" is not
+//    available. A project that accepts a blocking publish defines
+//    HAKIT_ALLOW_BLOCKING_PUBLISH_IF_IDLE; canPublishNow() then always answers true.
 //  - On the host the fake socket is asked.
 #if defined(ARDUINO) && !defined(ESP8266)
 #define HAKIT_SOCKET_REPORTS_WRITABLE 0
@@ -41,9 +45,11 @@ public:
 
     PubSubClientPort(Client& mqtt, Sock& sock) : mqtt_(mqtt), sock_(sock) {}
 
-    void begin(const char* host, uint16_t port) {
+    // mqttTimeoutS: how long the client waits for the broker's answer (CONNACK, the rest of a
+    // packet). loop() can block that long when a packet arrives in pieces.
+    void begin(const char* host, uint16_t port, uint16_t mqttTimeoutS = kMqttTimeoutS) {
         mqtt_.setServer(host, port);
-        mqtt_.setSocketTimeout(kMqttTimeoutS);
+        mqtt_.setSocketTimeout(mqttTimeoutS);
     }
 
     // Blocks for the TCP connect and the CONNACK (bounded by the TCP timeout and kMqttTimeoutS).
@@ -72,17 +78,24 @@ public:
     bool publishDiscovery(const DiscoverySource& source) { return hakit::publishDiscovery(mqtt_, sock_, source); }
 
     // True when the socket's send buffer has room for the packet, so a publish returns at once.
-    // Where the socket cannot tell (see above) this is always true: check canTellWritable().
+    // On ESP8266 the buffer is 1072 bytes (2 x TCP_MSS in the default lwIP variant; 2920 in the
+    // "higher bandwidth" one), so a larger packet is never "idle". Where the socket cannot tell
+    // (see above) this does not compile unless HAKIT_ALLOW_BLOCKING_PUBLISH_IF_IDLE is defined.
     bool canPublishNow(size_t bytes) {
 #if HAKIT_SOCKET_REPORTS_WRITABLE
         return static_cast<size_t>(sock_.availableForWrite()) >= bytes;
 #else
+#ifndef HAKIT_ALLOW_BLOCKING_PUBLISH_IF_IDLE
+        static_assert(sizeof(Sock) == 0,
+                      "publishIfIdle/canPublishNow cannot avoid blocking on this platform: the socket does not report "
+                      "its free send buffer. Use publish(), or define HAKIT_ALLOW_BLOCKING_PUBLISH_IF_IDLE to accept that");
+#endif
         (void)bytes;
         return true;
 #endif
     }
 
-    // False: canPublishNow() cannot be answered on this platform and always says true.
+    // False: canPublishNow() cannot be answered on this platform (see above).
     static constexpr bool canTellWritable() { return HAKIT_SOCKET_REPORTS_WRITABLE != 0; }
 
     void abort() { sock_.stop(); }
