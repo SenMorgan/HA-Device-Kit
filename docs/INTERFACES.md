@@ -402,6 +402,7 @@ enum class LinkEvent : uint8_t { None, Connected, Disconnected, Command, StatesD
 
 template <class Port, class InboxT = Inbox<>> class MqttLink {
     MqttLink(Port& port, const LinkConfig& config);                 // both must outlive the link
+    MqttLink(Port& port, const LinkConfig&& config) = delete;       // a temporary config does not compile
     void onMessage(const char* topic, const uint8_t* payload, size_t length);
     void onMessageChunk(const char* topic, const uint8_t* payload, size_t length, size_t index, size_t total);
     LinkEvent poll(uint32_t now, bool networkUp, bool mayBlock);    // one event per call

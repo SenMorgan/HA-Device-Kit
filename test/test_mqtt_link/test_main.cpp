@@ -10,6 +10,7 @@
 #include <string.h>
 
 #include <string>
+#include <type_traits>
 #include <utility>
 #include <vector>
 
@@ -43,6 +44,10 @@ namespace {
 
 typedef hakit::PubSubClientPort<FakePubSubClient, FakeSocket> Port;
 typedef hakit::MqttLink<Port> Link;
+
+// The link keeps a reference to its config: a temporary must not compile.
+static_assert(std::is_constructible<Link, Port&, const LinkConfig&>::value, "named config");
+static_assert(!std::is_constructible<Link, Port&, LinkConfig>::value, "temporary config");
 
 uint32_t fixedRandom(uint32_t limit) { return limit > 3200 ? 3200 : 0; }
 

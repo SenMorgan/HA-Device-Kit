@@ -57,6 +57,8 @@ public:
     MqttLink(Port& port, const LinkConfig& config) : port_(port), config_(config) {
         checkPort();
     }
+    // The link keeps a reference: a temporary config would dangle, so it does not compile.
+    MqttLink(Port& port, const LinkConfig&& config) = delete;
 
     // From the client callback. Only copies; "homeassistant/status" is consumed here.
     void onMessage(const char* topic, const uint8_t* payload, size_t length) {
