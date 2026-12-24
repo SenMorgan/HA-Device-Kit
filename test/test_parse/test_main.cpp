@@ -1,6 +1,8 @@
 // Layer 1: strict command parsers (Review Focus 3: hostile or odd inbound messages).
 // Payloads are byte ranges, never C strings: every helper takes an explicit length.
 
+#include <limits.h>
+#include <locale.h>
 #include <string.h>
 
 #include <unity.h>
@@ -170,6 +172,48 @@ void test_int_128_point_0_is_128_when_the_range_allows_it() {
     TEST_ASSERT_TRUE(intIn("128.0", 0, 255, value));
     TEST_ASSERT_EQUAL(128, value);
 }
+void test_int_rejects_a_fraction_too_small_for_a_double() {
+    rejectInt("50.00000000000000000001");                  // rounds to 50.0 as a double
+    rejectInt("50.0000000000000000000000000001");
+    long value = -1;
+    TEST_ASSERT_TRUE(intIn("50.000000000000000000000", 0, 100, value));
+    TEST_ASSERT_EQUAL(50, value);
+}
+void test_int_full_long_range_does_not_overflow() {
+    const long lo = LONG_MIN, hi = LONG_MAX;
+    rejectInt("9223372036854775808", lo, hi);              // 2^63: beyond a 64-bit long, far beyond a 32-bit one
+    rejectInt("-9223372036854775809", lo, hi);
+    rejectInt("18446744073709551616", lo, hi);
+    long value = -1;
+    TEST_ASSERT_TRUE(intIn("2147483647", lo, hi, value));
+    TEST_ASSERT_EQUAL(2147483647L, value);
+    TEST_ASSERT_TRUE(intIn("-2147483648", lo, hi, value));
+    TEST_ASSERT_EQUAL(-2147483647L - 1, value);
+}
+void test_numbers_do_not_depend_on_the_locale() {
+    // In a locale with a decimal comma strtod() stops at the point: "22.5" would become 22.
+    const char* const candidates[] = {"de_DE.UTF-8", "de_DE", "German_Germany.1252", "German", "fr_FR.UTF-8", "French"};
+    const char* chosen = nullptr;
+    for (const char* name : candidates) {
+        if (setlocale(LC_NUMERIC, name) != nullptr && localeconv()->decimal_point[0] == ',') {
+            chosen = name;
+            break;
+        }
+    }
+    if (chosen == nullptr) {
+        setlocale(LC_NUMERIC, "C");
+        TEST_IGNORE_MESSAGE("no locale with a decimal comma on this host");
+    }
+    double value = 77;
+    const bool parsed = hakit::parseNumber(reinterpret_cast<const uint8_t*>("22.5"), 4, value);
+    long whole = 77;
+    const bool parsedInt = intIn("50.5", 0, 100, whole);
+    setlocale(LC_NUMERIC, "C");
+    // Either the right value or a refusal; never a silently truncated number.
+    TEST_ASSERT_TRUE(!parsed || value == 22.5);
+    TEST_ASSERT_TRUE(parsed || value == 77);
+    TEST_ASSERT_FALSE(parsedInt);
+}
 
 // --- parseOption --------------------------------------------------------------------------
 void test_option_index() {
@@ -230,6 +274,9 @@ int main(int, char**) {
     RUN_TEST(test_int_rejects_text);
     RUN_TEST(test_int_rejects_huge_values_without_overflow);
     RUN_TEST(test_int_128_point_0_is_128_when_the_range_allows_it);
+    RUN_TEST(test_int_rejects_a_fraction_too_small_for_a_double);
+    RUN_TEST(test_int_full_long_range_does_not_overflow);
+    RUN_TEST(test_numbers_do_not_depend_on_the_locale);
     RUN_TEST(test_option_index);
     RUN_TEST(test_option_is_case_sensitive);
     RUN_TEST(test_option_rejects_empty);

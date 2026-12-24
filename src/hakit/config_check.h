@@ -14,11 +14,12 @@
                   "HAKIT_DEVICE_ID must be HAKIT_SLUG with '-' replaced by '_' (rule 3.2)")
 
 // For a setting that is a string literal, e.g. HAKIT_REQUIRE_STRING(WIFI_SSID);
+// Also catches a setting defined to nothing (-DWIFI_SSID=).
 #define HAKIT_REQUIRE_STRING(NAME)                                                                   \
-    static_assert(hakit::notEmpty(NAME),                                                             \
+    static_assert(hakit::notEmpty("" NAME),                                                             \
                   #NAME " is empty, set it in platformio_override.ini (see platformio_override.ini.example)")
 
 // For a setting that is a number, e.g. HAKIT_REQUIRE_NONZERO(MQTT_PORT);
 #define HAKIT_REQUIRE_NONZERO(NAME)                                                                  \
-    static_assert((NAME) != 0,                                                                       \
+    static_assert((NAME + 0) != 0,                                                                       \
                   #NAME " is empty, set it in platformio_override.ini (see platformio_override.ini.example)")

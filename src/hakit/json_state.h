@@ -9,6 +9,7 @@
 //
 // Guarantees:
 //  - NaN and infinity are written as null (Home Assistant shows "unknown").
+//  - A value that rounds to zero is written without a sign (0.0, never -0.0).
 //  - If anything does not fit, the writer fails for good: finish() returns false and the
 //    buffer holds the empty string. A truncated document can never be published.
 //  - Nothing is ever written outside buffer[0 .. size - 1].
@@ -33,7 +34,24 @@ public:
     // A number with a fixed count of decimals. NaN or infinity -> null.
     JsonState& num(const char* key, float value, uint8_t decimals) {
         if (!isfinite(value)) return null(key);
-        if (appendKey(key)) appendFormat("%.*f", static_cast<int>(decimals), static_cast<double>(value));
+        if (!appendKey(key)) return *this;
+        const size_t start = length_;
+        appendFormat("%.*f", static_cast<int>(decimals), static_cast<double>(value));
+        if (failed_) return *this;
+        // Only "-", digits and "." are JSON: a locale with a decimal comma must not get through.
+        bool zero = true;
+        for (size_t i = start; i < length_; ++i) {
+            const char c = buffer_[i];
+            if (!(c == '-' && i == start) && c != '.' && (c < '0' || c > '9')) {
+                fail();
+                return *this;
+            }
+            if (c >= '1' && c <= '9') zero = false;
+        }
+        if (zero && buffer_[start] == '-') {        // "-0.0" after rounding: write "0.0"
+            memmove(buffer_ + start, buffer_ + start + 1, length_ - start);
+            --length_;
+        }
         return *this;
     }
 

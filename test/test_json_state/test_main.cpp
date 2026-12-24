@@ -1,5 +1,6 @@
 // Layer 1: the JSON state writer (Review Focus 5: non-finite numbers, an overfull buffer).
 
+#include <locale.h>
 #include <math.h>
 #include <string.h>
 
@@ -48,9 +49,40 @@ void test_number_formats() {
         .uinteger("max", 4294967295UL);
     TEST_ASSERT_TRUE(s.finish());
     TEST_ASSERT_EQUAL_STRING(
-        "{\"zero_decimals\":22,\"three\":1013.250,\"negative\":-0.0,\"rounds_up\":0,"
+        "{\"zero_decimals\":22,\"three\":1013.250,\"negative\":0.0,\"rounds_up\":0,"
         "\"min\":-2147483647,\"max\":4294967295}",
         s.c_str());
+}
+
+void test_negative_zero_is_written_as_zero() {
+    char b[96];
+    hakit::JsonState s(b, sizeof b);
+    s.num("a", -0.04f, 1).num("b", -0.4f, 0).num("c", -0.0f, 2).num("d", -0.05f, 1).num("e", -1.04f, 1);
+    TEST_ASSERT_TRUE(s.finish());
+    TEST_ASSERT_EQUAL_STRING("{\"a\":0.0,\"b\":0,\"c\":0.00,\"d\":-0.1,\"e\":-1.0}", s.c_str());
+}
+
+void test_numbers_are_json_in_any_locale() {
+    const char* const candidates[] = {"de_DE.UTF-8", "de_DE", "German_Germany.1252", "German", "fr_FR.UTF-8", "French"};
+    bool found = false;
+    for (const char* name : candidates) {
+        if (setlocale(LC_NUMERIC, name) != nullptr && localeconv()->decimal_point[0] == ',') {
+            found = true;
+            break;
+        }
+    }
+    if (!found) {
+        setlocale(LC_NUMERIC, "C");
+        TEST_IGNORE_MESSAGE("no locale with a decimal comma on this host");
+    }
+    char b[32];
+    hakit::JsonState s(b, sizeof b);
+    s.num("t", 22.5f, 1);
+    const bool ok = s.finish();
+    setlocale(LC_NUMERIC, "C");
+    // A decimal comma would be invalid JSON: the writer fails instead of producing it.
+    TEST_ASSERT_TRUE(!ok || strcmp(b, "{\"t\":22.5}") == 0);
+    TEST_ASSERT_TRUE(ok || b[0] == '\0');
 }
 
 void test_overflow_fails_and_stays_failed() {
@@ -186,6 +218,8 @@ int main(int, char**) {
     RUN_TEST(test_empty_document_is_valid);
     RUN_TEST(test_finish_twice_does_not_append_twice);
     RUN_TEST(test_writing_after_finish_fails_the_document);
+    RUN_TEST(test_negative_zero_is_written_as_zero);
+    RUN_TEST(test_numbers_are_json_in_any_locale);
     RUN_TEST(test_buffer_too_small_for_anything);
     RUN_TEST(test_nothing_is_written_past_the_buffer);
     return UNITY_END();

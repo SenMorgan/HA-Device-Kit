@@ -6,6 +6,7 @@
 // Each parser accepts exactly the documented form and rejects everything else as a whole:
 // no trimming, no case folding, no clamping. On failure the output argument is untouched.
 
+#include <limits.h>
 #include <math.h>
 #include <stddef.h>
 #include <stdint.h>
@@ -58,7 +59,9 @@ inline bool parseNumber(const uint8_t* payload, size_t length, double& value) {
     char text[kMaxLength + 1];
     memcpy(text, payload, length);
     text[length] = '\0';
-    const double parsed = strtod(text, nullptr);
+    char* end = nullptr;
+    const double parsed = strtod(text, &end);
+    if (end != text + length) return false;         // a locale with a decimal comma stops at the point
     if (!isfinite(parsed)) return false;
     value = parsed;
     return true;
@@ -69,9 +72,18 @@ inline bool parseNumber(const uint8_t* payload, size_t length, double& value) {
 inline bool parseIntInRange(const uint8_t* payload, size_t length, long lo, long hi, long& value) {
     double parsed = 0;
     if (!parseNumber(payload, length, parsed)) return false;
+    // Every digit after the point must be 0: "50.00000000000000000001" is 50.0 as a double.
+    size_t point = 0;
+    while (point < length && payload[point] != '.') ++point;
+    for (size_t i = point + 1; i < length; ++i) {
+        if (payload[i] != '0') return false;
+    }
     if (parsed != floor(parsed)) return false;
     // Compare as double before converting: a value beyond long must not reach the cast.
     if (parsed < static_cast<double>(lo) || parsed > static_cast<double>(hi)) return false;
+    // With a 64-bit long, LONG_MAX itself is not a double: the comparison above lets 2^63 through.
+    const double beyondLong = 2.0 * static_cast<double>(LONG_MAX / 2 + 1);     // 2^31 or 2^63, exact
+    if (parsed >= beyondLong || parsed < -beyondLong) return false;
     value = static_cast<long>(parsed);
     return true;
 }
