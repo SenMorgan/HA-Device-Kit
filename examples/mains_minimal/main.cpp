@@ -39,6 +39,8 @@ typedef hakit::PubSubClientPort<PubSubClient, WiFiClient> Port;
 typedef hakit::MqttLink<Port> Link;
 
 static const hakit::WifiNetwork kNetworks[] = {{WIFI_SSID, WIFI_PASSWORD}, {WIFI_SSID_2, WIFI_PASSWORD_2}};
+// The relay is idempotent, so nothing is cleared on connect. A cover subscribes to
+// HA_TOPIC_COVER_POSITION_SET as well and lists it and HA_TOPIC_COVER_SET in clearOnConnect.
 static const char* const kSubscriptions[] = {HA_SUB_COMMANDS};
 
 static WiFiClient sock;

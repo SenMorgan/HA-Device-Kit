@@ -109,7 +109,8 @@ relative paths start from (default: the working directory, which is the project 
 - **A failed publish closes the connection.** The client libraries leave half a packet on the
   wire, so the port closes the socket and `MqttLink` connects again after the usual pause.
 - **Commands do not survive a disconnect.** What was received before the connection was lost is
-  dropped; a non-idempotent command topic is also cleared on the broker at every connect, for
-  which the device's login needs write access to its own `/set` topics.
+  dropped; a non-idempotent command topic is also cleared on the broker at every connect (for a
+  cover both `<slug>/cover/set` and `<slug>/cover/position/set`, which `<slug>/+/set` does not
+  match), for which the device's login needs write access to its own `/set` topics.
 - **One translation unit includes the discovery header**, otherwise the payload is stored twice.
 - **`link` is taken.** Do not name a global `link`: `unistd.h` declares a function of that name.

@@ -37,7 +37,8 @@ names to `docs/INTERFACES.md`.
       lines are permanent (experiment e9). A customised id of one installation goes into the
       git-ignored override file the same way.
 - [ ] Logic in `lib/` on the kit ports, `src/main.cpp` as board glue.
-- [ ] Class M: `MqttLink`, with every non-idempotent command topic in `clearOnConnect` (rule 5.2).
+- [ ] Class M: `MqttLink`, with every non-idempotent command topic in `clearOnConnect` (rule 5.2;
+      a cover: `cover/set` and `cover/position/set`).
 - [ ] Native tests of layers 1 and 2 on the kit fakes, including the golden test that writes
       `contract/discovery.json`.
 - [ ] `contract/` folder: `expected.yaml`, `test_contract.py`, `pytest.ini`; the lint is clean or
@@ -88,7 +89,7 @@ and history and statistics continue.
 - [ ] Discovery retained once; `online` retained; all states within 10 s; nothing unexpected
       retained under the slug.
 - [ ] Every command topic: valid, invalid and repeated retained delivery.
-- [ ] A retained command published by hand to a non-idempotent topic (for a cover: `OPEN`) moves
+- [ ] A retained command published by hand to a non-idempotent topic (for a cover: `OPEN`, and a position) moves
       nothing after a reconnect, and the topic is empty afterwards.
 - [ ] Broker stopped for 10 minutes: no restart loop, actuators and buttons work locally, clean
       recovery.

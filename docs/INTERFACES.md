@@ -44,8 +44,11 @@ Minimum Home Assistant: 2026.12.2. Tested: 2026.12.2 and 2026.12.3.
    then deliver a command up to about the keep-alive time (15 s by default, about 30 s with
    PubSubClient's ping timeout) after it was sent. A project that drives a motor or anything else
    where timing matters must treat commands as possibly late.
-5. **Every non-idempotent `<slug>/+/set` topic belongs in `LinkConfig::clearOnConnect`** (rule
-   5.2). The clearing publish can be refused by the broker's ACL without any error: the device's
+5. **Every non-idempotent command topic belongs in `LinkConfig::clearOnConnect`** (rule 5.2):
+   the `<slug>/<key>/set` topics, and for a cover both `<slug>/cover/set` and
+   `<slug>/cover/position/set`. The second is one level deeper, so `<slug>/+/set` matches neither
+   as a list entry nor as a subscription; a retained position that is not listed moves the blind on
+   every reconnect. The clearing publish can be refused by the broker's ACL without any error: the device's
    login needs write access to `<slug>/#`, including its own `/set` topics.
 6. **Broker login.** Each device has its own login, the user name equals the slug (rule 10.8).
 7. **One `Storage` holds one blob (one magic).** A second kind of data needs its own storage

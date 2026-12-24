@@ -799,6 +799,20 @@ void test_brief_network_loss_reconnects_after_the_pause() {
     TEST_ASSERT_UINT32_WITHIN(20, 5000, r.mqtt.connectTimes[1] - lost);
 }
 
+// A cover has two non-idempotent topics, and "<slug>/+/set" matches only the first: both are
+// subscribed and both are listed in clearOnConnect.
+void test_stale_retained_cover_position_is_cleared_and_never_delivered() {
+    static const char* const kCoverClear[] = {"dev/cover/set", "dev/cover/position/set"};
+    Rig r;
+    r.config.clearOnConnect = kCoverClear;
+    r.config.clearCount = 2;
+    r.broker.setRetained("dev/cover/position/set", "0");
+    r.run(1000);
+    TEST_ASSERT_TRUE(r.link.connected());
+    TEST_ASSERT_EQUAL(0, r.count(LinkEvent::Command));
+    TEST_ASSERT_NULL(r.broker.retained("dev/cover/position/set"));
+}
+
 int main(int, char**) {
     UNITY_BEGIN();
     RUN_TEST(test_connect_sequence_order);
@@ -840,5 +854,6 @@ int main(int, char**) {
     RUN_TEST(test_port_recognises_which_client_streams);
     RUN_TEST(test_network_loss_drops_the_connection_and_the_queued_command);
     RUN_TEST(test_brief_network_loss_reconnects_after_the_pause);
+    RUN_TEST(test_stale_retained_cover_position_is_cleared_and_never_delivered);
     return UNITY_END();
 }
