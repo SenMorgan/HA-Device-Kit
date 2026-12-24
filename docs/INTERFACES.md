@@ -570,6 +570,9 @@ class FakeRtc : public Storage { explicit FakeRtc(size_t capacity = 384); int wr
 bool matchesGolden(const char* relativePath, const char* text, size_t length);
 ```
 
+`bool clientStreamsPublish(const FakePubSubClient&)` tells `PubSubClientPort` which client the
+fake is being (`wholePacketMustFitBuffer`).
+
 `matchesGolden`: byte comparison with a file that ends in one line feed; `HAKIT_UPDATE_GOLDEN=1`
 rewrites it; `HAKIT_PROJECT_DIR` is the base of relative paths. What the fakes do not model is
 listed in docs/EXPERIMENTS.md.
