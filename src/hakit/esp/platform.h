@@ -22,20 +22,21 @@ extern uint32_t _FS_end;
 #include <esp_timer.h>
 #endif
 
+#include "../crash_mark.h"
 #include "../persist.h"
 #include "../restart_reason.h"
+#include "../rtc_layout.h"
 
 namespace hakit {
 namespace esp {
 
+#if defined(ESP32)
 // A token of HA_RESTART_REASON_OPS for the restart that led to this boot.
-inline const char* restartReason() {
-#if defined(ESP8266)
-    return restartReasonFromEsp8266(ESP.getResetInfoPtr()->reason);
-#else
-    return restartReasonFromEsp32(static_cast<int>(esp_reset_reason()));
+inline const char* restartReason() { return restartReasonFromEsp32(static_cast<int>(esp_reset_reason())); }
+
+// The ESP32 reset reason already says "exception" after a panic: nothing to add.
+#define HAKIT_CRASH_MARK_CALLBACK() static_assert(true, "")
 #endif
-}
 
 // Seconds since boot from the 64-bit microsecond clock: no rollover after 49.7 days.
 inline uint32_t uptimeSeconds() {
@@ -74,17 +75,16 @@ void setTcpTimeout(Sock& sock, uint16_t ms) {
 
 // ---- RTC user memory: survives a reset and deep sleep, not a power cut --------------------------
 
-constexpr uint32_t kRtcFirstFreeBlock = 32;            // blocks 0..31 belong to eboot (the OTA command)
-constexpr uint32_t kRtcBlocks = 128;                   // 512 bytes in 4-byte blocks
-
 // One slot in RTC user memory. Give every user its own range:
 //   RtcStorage safeModeRtc(kRtcFirstFreeBlock, 20);            // blocks 32..36
 //   RtcStorage stateRtc(kRtcFirstFreeBlock + 5, 64);           // blocks 37..52
+// Blocks 126..127 belong to the crash mark: a range that reaches them has capacity 0 (rtc_layout.h).
 class RtcStorage : public Storage {
 public:
-    // offsetBlocks: first 4-byte block, at least kRtcFirstFreeBlock. bytes: a multiple of 4.
+    // offsetBlocks: first 4-byte block, at least kRtcFirstFreeBlock; the range ends before
+    // kRtcCrashMarkBlock. bytes: a multiple of 4. An invalid range has capacity 0.
     RtcStorage(uint32_t offsetBlocks, size_t bytes) : offset_(offsetBlocks), bytes_(bytes & ~static_cast<size_t>(3)) {
-        if (offset_ < kRtcFirstFreeBlock || offset_ + bytes_ / 4 > kRtcBlocks) bytes_ = 0;
+        if (!isProjectRtcRange(offset_, bytes_)) bytes_ = 0;
     }
 
     uint8_t slots() const override { return 1; }
@@ -110,10 +110,52 @@ public:
         return true;
     }
 
+protected:
+    struct Reserved {};                                // the kit's own ranges, not checked
+    RtcStorage(Reserved, uint32_t offsetBlocks, size_t bytes) : offset_(offsetBlocks), bytes_(bytes) {}
+
 private:
     uint32_t offset_;
     size_t bytes_;
 };
+
+namespace detail {
+struct CrashMarkStorage : RtcStorage {
+    CrashMarkStorage() : RtcStorage(Reserved(), kRtcCrashMarkBlock, kCrashMarkBytes) {}
+};
+}  // namespace detail
+
+// ---- Restart reason and crash mark -------------------------------------------------------------
+
+// A token of HA_RESTART_REASON_OPS for the restart that led to this boot; "exception" also for a
+// crash that left a crash mark. The mark is consumed by the first call, so every call of one boot
+// gives the same answer. Call it in every boot.
+inline const char* restartReason() {
+    static const char* const reason = [] {
+        detail::CrashMarkStorage mark;
+        return consumeCrashMark(mark, restartReasonFromEsp8266(ESP.getResetInfoPtr()->reason));
+    }();
+    return reason;
+}
+
+// For custom_crash_callback() only. A project with a callback of its own calls this inside it,
+// instead of writing HAKIT_CRASH_MARK_CALLBACK().
+inline void markCrashFromCallback(const struct rst_info* info) {
+    detail::CrashMarkStorage mark;
+    markCrash(mark, info->reason);
+}
+
+// Write once, at file scope of the src/ file that contains setup(): without it a panic on ESP8266 is
+// reported as "software" and never reaches safe mode. NOT in lib/: PlatformIO archives libraries and
+// the core's weak custom_crash_callback() already satisfies the reference, so a file there that
+// holds only the macro is silently left out. Check the ELF:
+//   xtensa-lx106-elf-nm firmware.elf | grep " custom_crash_callback$"     // T: there, W: missing
+// A second definition in src/ is a compile or link error.
+#define HAKIT_CRASH_MARK_CALLBACK()                                                                    \
+    extern "C" void custom_crash_callback(struct rst_info* info, uint32_t, uint32_t) {                 \
+        ::hakit::esp::markCrashFromCallback(info);                                                     \
+    }                                                                                                  \
+    static_assert(true, "")
 
 // ---- Flash sectors for settings ---------------------------------------------------------------
 

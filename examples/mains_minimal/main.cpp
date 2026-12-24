@@ -49,6 +49,9 @@ static hakit::LinkConfig linkConfig;
 static Link mqttLink(port, linkConfig);
 static App<Link> app(mqttLink);
 
+// ESP8266: makes a panic count as a crash and report "exception" (rule 9.7). Empty on ESP32.
+HAKIT_CRASH_MARK_CALLBACK();
+
 static uint32_t randomBelow(uint32_t limit) { return static_cast<uint32_t>(random(static_cast<long>(limit))); }
 static float readTemperature() { return NAN; }         // put the real sensor here; NAN is published as null
 
