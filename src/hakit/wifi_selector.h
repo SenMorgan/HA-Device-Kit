@@ -62,7 +62,7 @@ public:
 
     // linkUp: the station has an address. Returns true when the caller must now start a connection
     // to current() (WiFi.begin). At most one attempt runs at a time.
-    bool poll(uint32_t now, bool linkUp) {
+    [[nodiscard]] bool poll(uint32_t now, bool linkUp) {
         if (count_ == 0) return false;
         expirePenalties(now);
         switch (state_) {

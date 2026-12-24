@@ -8,17 +8,18 @@
 //   hakit::SafeModeCounter safeMode(rtc);
 //   // setup(), before anything that can crash:
 //   if (safeMode.begin(hakit::esp::restartReason(), millis())) { startWifiAndOtaOnly(); return; }
+//   if (!safeMode.storageOk()) Serial.println("safe mode is out of order");   // or report it
 //   // loop():
 //   safeMode.poll(millis());
 //   // loop() of safe mode: leave it after a while, or a device nobody updates stays dark for good.
 //   if (safeMode.safeModeExpired(millis(), 10 * 60000UL)) ESP.restart();   // "software" resets the count
 //
 // A blob of another magic in this storage (an older firmware used the same RTC range for something
-// else) makes every store fail silently: safe mode is then never entered. When the range belongs to
-// the counter alone, free it before begin():
+// else) makes every store fail: safe mode is then never entered, and storageOk() is false. When the
+// range belongs to the counter alone, free it before begin():
 //   uint32_t record;            // the size of the counter's record
 //   if (hakit::loadBlob(rtc, hakit::SafeModeCounter::kMagic, hakit::SafeModeCounter::kVersion, record) !=
-//       hakit::LoadResult::Ok) hakit::eraseStorage(rtc);
+//       hakit::LoadResult::Ok) (void)hakit::eraseStorage(rtc);   // storageOk() tells
 // Without a valid record there is no count to lose.
 //
 // Rules:
@@ -54,7 +55,8 @@ public:
 
     // Once per boot, before anything that can crash. restartReason: a token of restart_reason.h.
     // Returns true when the device must enter safe mode.
-    bool begin(const char* restartReason, uint32_t now) {
+    [[nodiscard]] bool begin(const char* restartReason, uint32_t now) {
+        storageOk_ = storageIsUsable();
         Record record = {0, {0, 0, 0}};
         const bool valid = loadBlob(storage_, kMagic, kVersion, record) == LoadResult::Ok;
         const uint8_t before = valid ? record.count : 0;
@@ -94,6 +96,11 @@ public:
     // Always false outside safe mode. Call it at least once per 49 days (any loop does).
     bool safeModeExpired(uint32_t now, uint32_t afterMs) const { return safeMode_ && now - startedAt_ >= afterMs; }
 
+    // Valid after begin(). False: the count cannot be kept, so safe mode will never be entered. The
+    // storage is too small (an RtcStorage with an invalid range has capacity 0), not ready (FlashStorage
+    // before begin()), holds a blob of another magic, or a write failed.
+    bool storageOk() const { return storageOk_; }
+
     bool safeMode() const { return safeMode_; }
     uint8_t crashBoots() const { return count_; }      // crashes in a row, including this boot
 
@@ -107,7 +114,18 @@ private:
 
     void store() {
         const Record record = {count_, {0, 0, 0}};
-        saveBlob(storage_, kMagic, kVersion, record);  // a failed write only loses the count
+        if (!saveBlob(storage_, kMagic, kVersion, record)) storageOk_ = false;     // only the count is lost
+    }
+
+    // The conditions under which saveBlob refuses; nothing is written.
+    bool storageIsUsable() const {
+        if (storage_.slots() == 0 || storage_.capacity() < kStorageBytes) return false;
+        uint8_t image[kStorageBytes];
+        for (uint8_t slot = 0; slot < storage_.slots(); ++slot) {
+            if (!storage_.read(slot, image, sizeof image)) return false;
+            if (detail::readSlot(storage_, slot, kMagic, kVersion, image, sizeof(Record)).kind == detail::SlotKind::Foreign) return false;
+        }
+        return true;
     }
 
     Storage& storage_;
@@ -117,6 +135,7 @@ private:
     uint8_t count_ = 0;
     bool settled_ = true;
     bool safeMode_ = false;
+    bool storageOk_ = false;
 };
 
 }  // namespace hakit

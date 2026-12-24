@@ -7,6 +7,7 @@
 #include <hakit/testing/fake_storage.h>
 
 using hakit::SafeModeCounter;
+using hakit::testing::FakeFlash;
 using hakit::testing::FakeRtc;
 
 namespace {
@@ -116,7 +117,7 @@ void test_stable_run_writes_once_and_survives_rollover() {
     FakeRtc rtc;
     boot(rtc, "exception");
     SafeModeCounter counter(rtc);
-    counter.begin("exception", 0xFFFFF000u);
+    (void)counter.begin("exception", 0xFFFFF000u);
     const int writes = rtc.writeCount;
     counter.poll(0xFFFFFFFFu);
     counter.poll(55903);
@@ -129,7 +130,7 @@ void test_stable_run_writes_once_and_survives_rollover() {
     // Without a crash history nothing is written at all.
     FakeRtc clean;
     SafeModeCounter quiet(clean);
-    quiet.begin("power_on", 0);
+    (void)quiet.begin("power_on", 0);
     const int before = clean.writeCount;
     quiet.poll(100000);
     TEST_ASSERT_EQUAL(before, clean.writeCount);
@@ -169,7 +170,7 @@ void test_safe_mode_expires_and_a_software_restart_leaves_it() {
 void test_safe_mode_expiry_is_false_outside_safe_mode_and_across_rollover() {
     FakeRtc rtc;
     SafeModeCounter normal(rtc);
-    normal.begin("power_on", 0);
+    (void)normal.begin("power_on", 0);
     TEST_ASSERT_FALSE(normal.safeModeExpired(4000000000u, 1000));
     boot(rtc, "exception");
     boot(rtc, "exception");
@@ -214,8 +215,49 @@ void test_foreign_blob_blocks_the_counter_until_the_storage_is_erased() {
                       hakit::loadBlob(rtc, SafeModeCounter::kMagic, SafeModeCounter::kVersion, record));
 }
 
+// Safe mode that can never be entered must be visible, also on a boot without a crash.
+void test_storage_ok_tells_whether_the_count_can_be_kept() {
+    FakeRtc good;                                  // garbage, like after power-on
+    SafeModeCounter counter(good);
+    TEST_ASSERT_FALSE(counter.storageOk());        // not known before begin()
+    TEST_ASSERT_FALSE(counter.begin("power_on", 0));
+    TEST_ASSERT_TRUE(counter.storageOk());
+
+    FakeRtc none(0);                               // an RtcStorage with an invalid range
+    SafeModeCounter blind(none);
+    TEST_ASSERT_FALSE(blind.begin("power_on", 0));
+    TEST_ASSERT_FALSE(blind.storageOk());
+
+    FakeRtc small(SafeModeCounter::kStorageBytes - 4);
+    SafeModeCounter tooSmall(small);
+    TEST_ASSERT_FALSE(tooSmall.begin("exception", 0));
+    TEST_ASSERT_FALSE(tooSmall.storageOk());
+
+    FakeFlash notReady(0);                         // a FlashStorage before begin(): no slots
+    SafeModeCounter unready(notReady);
+    TEST_ASSERT_FALSE(unready.begin("power_on", 0));
+    TEST_ASSERT_FALSE(unready.storageOk());
+
+    FakeRtc foreign;
+    const uint32_t other = 42;
+    TEST_ASSERT_TRUE(hakit::saveBlob(foreign, 0x4F4C4421, 1, other));
+    SafeModeCounter blocked(foreign);
+    TEST_ASSERT_FALSE(blocked.begin("power_on", 0));
+    TEST_ASSERT_FALSE(blocked.storageOk());
+}
+
+void test_storage_ok_reports_a_failed_write() {
+    FakeFlash flash;
+    flash.failWrites = true;
+    SafeModeCounter counter(flash);
+    TEST_ASSERT_FALSE(counter.begin("exception", 0));
+    TEST_ASSERT_FALSE(counter.storageOk());
+}
+
 int main(int, char**) {
     UNITY_BEGIN();
+    RUN_TEST(test_storage_ok_tells_whether_the_count_can_be_kept);
+    RUN_TEST(test_storage_ok_reports_a_failed_write);
     RUN_TEST(test_cold_boot_is_not_safe_mode);
     RUN_TEST(test_three_crashes_in_a_row_enter_safe_mode);
     RUN_TEST(test_stable_run_clears_the_counter);

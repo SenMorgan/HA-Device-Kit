@@ -22,7 +22,7 @@ constexpr size_t kCrashMarkBytes = 8;                  // the magic and its comp
 // Only the two codes the core adds for its own crashes are marked (253 stack smashing, 254 panic,
 // abort, assert, new): the SDK's codes either survive the restart or are no crash.
 // storage: reset-surviving memory of its own. True: the mark was written.
-inline bool markCrash(Storage& storage, uint32_t reason) {
+[[nodiscard]] inline bool markCrash(Storage& storage, uint32_t reason) {
     if (reason != 253 && reason != 254) return false;
     const uint32_t mark[2] = {kCrashMarkMagic, ~kCrashMarkMagic};
     return storage.write(0, reinterpret_cast<const uint8_t*>(mark), sizeof mark);

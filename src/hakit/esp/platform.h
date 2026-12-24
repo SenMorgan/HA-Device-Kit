@@ -78,6 +78,7 @@ void setTcpTimeout(Sock& sock, uint16_t ms) {
 // One slot in RTC user memory. Give every user its own range:
 //   RtcStorage safeModeRtc(kRtcFirstFreeBlock, 20);            // blocks 32..36
 //   RtcStorage stateRtc(kRtcFirstFreeBlock + 5, 64);           // blocks 37..52
+//   HAKIT_RTC_RANGE_CHECK(kRtcFirstFreeBlock + 5, 64);         // a wrong range stops the build
 // Blocks 126..127 belong to the crash mark: a range that reaches them has capacity 0 (rtc_layout.h).
 class RtcStorage : public Storage {
 public:
@@ -142,7 +143,7 @@ inline const char* restartReason() {
 // instead of writing HAKIT_CRASH_MARK_CALLBACK().
 inline void markCrashFromCallback(const struct rst_info* info) {
     detail::CrashMarkStorage mark;
-    markCrash(mark, info->reason);
+    (void)markCrash(mark, info->reason);           // nobody left to tell
 }
 
 // Write once, at file scope of the src/ file that contains setup(): without it a panic on ESP8266 is
@@ -194,8 +195,9 @@ public:
 
     // False when the region is not safe to write: it reaches into sketch / OTA space, above the
     // EEPROM sector (RF calibration and SDK data), or into the filesystem without
-    // allowFilesystemSpace. Nothing is read or written before begin() returned true.
-    bool begin() {
+    // allowFilesystemSpace. Nothing is read or written before begin() returned true: until then the
+    // storage has no slots, loadBlob says Empty and saveBlob false.
+    [[nodiscard]] bool begin() {
         ready_ = false;
         if (region_.sectorCount == 0 || region_.sectorCount > 2) return false;
         const uint32_t fsStart = flashSectorOf(&_FS_start);

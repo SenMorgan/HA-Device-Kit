@@ -31,7 +31,7 @@ void test_only_the_hidden_crashes_are_marked() {
 
 void test_the_mark_is_consumed_once() {
     FakeRtc rtc;
-    markCrash(rtc, 254);
+    (void)markCrash(rtc, 254);
     TEST_ASSERT_EQUAL_STRING("exception", consumeCrashMark(rtc, "software"));
     TEST_ASSERT_EQUAL_STRING("software", consumeCrashMark(rtc, "software"));   // ESP.restart(), OTA
 }
@@ -40,7 +40,7 @@ void test_only_a_software_reason_is_replaced_and_any_boot_consumes() {
     const char* const others[] = {"power_on", "external", "watchdog", "exception", "deep_sleep", "unknown"};
     for (const char* reason : others) {
         FakeRtc rtc;
-        markCrash(rtc, 254);
+        (void)markCrash(rtc, 254);
         TEST_ASSERT_EQUAL_STRING(reason, consumeCrashMark(rtc, reason));
         TEST_ASSERT_EQUAL_STRING("software", consumeCrashMark(rtc, "software"));
     }
@@ -57,20 +57,22 @@ void test_garbage_after_power_on_is_no_crash_and_nothing_is_written() {
 
 void test_half_a_mark_is_no_mark() {
     FakeRtc rtc;
-    markCrash(rtc, 254);
+    (void)markCrash(rtc, 254);
     rtc.raw()[4] ^= 0x01;                      // the check word
     TEST_ASSERT_EQUAL_STRING("software", consumeCrashMark(rtc, "software"));
 }
 
 void test_a_check_word_without_the_magic_is_no_mark() {
     FakeRtc rtc;
-    markCrash(rtc, 254);
+    (void)markCrash(rtc, 254);
     rtc.raw()[0] ^= 0x01;                      // the magic
     TEST_ASSERT_EQUAL_STRING("software", consumeCrashMark(rtc, "software"));
 }
 
 void test_a_project_range_stays_clear_of_eboot_and_the_mark() {
     using hakit::esp::isProjectRtcRange;
+    HAKIT_RTC_RANGE_CHECK(32, 20);
+    HAKIT_RTC_RANGE_CHECK(hakit::esp::kRtcFirstFreeBlock, 376);
     TEST_ASSERT_TRUE(isProjectRtcRange(32, 376));          // blocks 32..125: everything there is
     TEST_ASSERT_TRUE(isProjectRtcRange(125, 4));
     TEST_ASSERT_FALSE(isProjectRtcRange(32, 380));         // reaches block 126
@@ -94,7 +96,7 @@ void test_a_panic_loop_reaches_safe_mode() {
     FakeRtc markRtc;
     bool safe = false;
     for (int boot = 0; boot < 3; ++boot) {
-        markCrash(markRtc, 254);               // panic in setup(); the SDK then reports "software"
+        (void)markCrash(markRtc, 254);               // panic in setup(); the SDK then reports "software"
         hakit::SafeModeCounter counter(counterRtc);
         safe = counter.begin(consumeCrashMark(markRtc, "software"), 0);
     }

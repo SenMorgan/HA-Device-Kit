@@ -29,7 +29,7 @@ void test_first_poll_starts_the_first_network() {
 
 void test_link_up_ends_the_attempt_and_clears_failures() {
     WifiSelector w(kThree, 3);
-    w.poll(0, false);
+    (void)w.poll(0, false);
     TEST_ASSERT_FALSE(w.poll(3000, true));
     TEST_ASSERT_TRUE(w.up());
     TEST_ASSERT_FALSE(w.poll(1000000, true));
@@ -38,7 +38,7 @@ void test_link_up_ends_the_attempt_and_clears_failures() {
 
 void test_timeout_moves_to_the_next_network() {
     WifiSelector w(kThree, 3);
-    w.poll(0, false);
+    (void)w.poll(0, false);
     TEST_ASSERT_TRUE(w.poll(20000, false));       // 20 s without a link
     TEST_ASSERT_EQUAL(1, w.currentIndex());
     TEST_ASSERT_EQUAL(1, w.failures(0));
@@ -52,7 +52,7 @@ void test_timeout_moves_to_the_next_network() {
 
 void test_penalised_network_is_skipped_until_the_penalty_ends() {
     WifiSelector w(kThree, 2);                    // two networks, penalty 60 s
-    w.poll(0, false);                             // home
+    (void)w.poll(0, false);                             // home
     TEST_ASSERT_TRUE(w.poll(20000, false));       // home failed at 20 s -> backup
     TEST_ASSERT_EQUAL(1, w.currentIndex());
     TEST_ASSERT_TRUE(w.poll(40000, false));       // backup failed at 40 s; home is still penalised (until 80 s):
@@ -65,8 +65,8 @@ void test_preferred_network_wins_when_its_penalty_is_over() {
     config.attemptTimeoutMs = 10000;
     config.penaltyMs = 15000;
     WifiSelector w(kThree, 3, config);
-    w.poll(0, false);                             // home
-    w.poll(10000, false);                         // home fails (penalty until 25 s) -> backup
+    (void)w.poll(0, false);                             // home
+    (void)w.poll(10000, false);                         // home fails (penalty until 25 s) -> backup
     TEST_ASSERT_EQUAL(1, w.currentIndex());
     TEST_ASSERT_TRUE(w.poll(20000, false));       // backup fails -> phone (home still penalised)
     TEST_ASSERT_EQUAL(2, w.currentIndex());
@@ -81,7 +81,7 @@ void test_penalty_doubles_up_to_the_maximum() {
     config.penaltyMs = 60000;
     config.maxPenaltyMs = 200000;
     WifiSelector w(one, 1, config);
-    w.poll(0, false);
+    (void)w.poll(0, false);
     uint32_t now = 0;
     for (int i = 1; i <= 6; ++i) {                // a single network is simply retried
         now += 1000;
@@ -94,8 +94,8 @@ void test_penalty_doubles_up_to_the_maximum() {
 
 void test_lost_link_waits_for_the_timeout_then_switches() {
     WifiSelector w(kThree, 2);
-    w.poll(0, false);
-    w.poll(2000, true);
+    (void)w.poll(0, false);
+    (void)w.poll(2000, true);
     TEST_ASSERT_FALSE(w.poll(100000, false));     // link lost: the SDK reconnects on its own, no begin()
     TEST_ASSERT_FALSE(w.up());
     TEST_ASSERT_EQUAL(0, w.currentIndex());
@@ -104,9 +104,9 @@ void test_lost_link_waits_for_the_timeout_then_switches() {
     TEST_ASSERT_EQUAL(1, w.currentIndex());
     // A short drop does not count.
     WifiSelector v(kThree, 2);
-    v.poll(0, false);
-    v.poll(2000, true);
-    v.poll(100000, false);
+    (void)v.poll(0, false);
+    (void)v.poll(2000, true);
+    (void)v.poll(100000, false);
     TEST_ASSERT_FALSE(v.poll(105000, true));
     TEST_ASSERT_TRUE(v.up());
     TEST_ASSERT_EQUAL(0, v.failures(0));
@@ -146,9 +146,9 @@ void test_selector_across_rollover() {
 
 void test_restart_begins_again_with_the_preferred_network() {
     WifiSelector w(kThree, 3);
-    w.poll(0, false);
-    w.poll(20000, false);
-    w.poll(21000, true);                          // up on backup
+    (void)w.poll(0, false);
+    (void)w.poll(20000, false);
+    (void)w.poll(21000, true);                          // up on backup
     w.restart();                                  // e.g. after the radio was switched off
     TEST_ASSERT_EQUAL(-1, w.currentIndex());
     TEST_ASSERT_TRUE(w.poll(30000, false));
@@ -161,12 +161,12 @@ void test_restart_begins_again_with_the_preferred_network() {
 // Review gap: a success wipes the failure history of that network (and only of that one).
 void test_success_clears_the_failure_count_of_that_network() {
     WifiSelector w(kThree, 2);
-    w.poll(0, false);
-    w.poll(20000, false);                         // home failed
-    w.poll(40000, false);                         // backup failed -> home again
+    (void)w.poll(0, false);
+    (void)w.poll(20000, false);                         // home failed
+    (void)w.poll(40000, false);                         // backup failed -> home again
     TEST_ASSERT_EQUAL(1, w.failures(0));
     TEST_ASSERT_EQUAL(60000u, w.penaltyMs(0));
-    w.poll(41000, true);                          // home is up
+    (void)w.poll(41000, true);                          // home is up
     TEST_ASSERT_EQUAL(0, w.failures(0));
     TEST_ASSERT_EQUAL(0u, w.penaltyMs(0));
     TEST_ASSERT_EQUAL(1, w.failures(1));
@@ -175,8 +175,8 @@ void test_success_clears_the_failure_count_of_that_network() {
 // The link is up but the broker has not answered for minutes: the project gives the network up.
 void test_give_up_penalises_the_current_network_and_starts_the_next() {
     WifiSelector w(kThree, 3);
-    w.poll(0, false);
-    w.poll(1000, true);
+    (void)w.poll(0, false);
+    (void)w.poll(1000, true);
     TEST_ASSERT_TRUE(w.up());
     w.giveUp(300000);
     TEST_ASSERT_FALSE(w.up());
@@ -185,15 +185,15 @@ void test_give_up_penalises_the_current_network_and_starts_the_next() {
     TEST_ASSERT_EQUAL(1, w.currentIndex());
     TEST_ASSERT_EQUAL_STRING("backup", w.current().ssid);
     TEST_ASSERT_FALSE(w.poll(300020, false));
-    w.poll(303000, true);
+    (void)w.poll(303000, true);
     TEST_ASSERT_TRUE(w.up());
     TEST_ASSERT_EQUAL(1, w.currentIndex());
 }
 
 void test_give_up_with_one_network_starts_it_again() {
     WifiSelector w(kThree, 1);
-    w.poll(0, false);
-    w.poll(1000, true);
+    (void)w.poll(0, false);
+    (void)w.poll(1000, true);
     w.giveUp(5000);
     TEST_ASSERT_TRUE(w.poll(5010, true));
     TEST_ASSERT_EQUAL(0, w.currentIndex());
@@ -211,9 +211,9 @@ void test_give_up_with_one_network_starts_it_again() {
 void test_retry_preferred_is_offered_after_six_hours_on_a_fallback() {
     const uint32_t sixHours = 6u * 3600u * 1000u;
     WifiSelector w(kThree, 2);
-    w.poll(0, false);
-    w.poll(20000, false);                         // home failed -> backup
-    w.poll(21000, true);
+    (void)w.poll(0, false);
+    (void)w.poll(20000, false);                         // home failed -> backup
+    (void)w.poll(21000, true);
     TEST_ASSERT_EQUAL(1, w.currentIndex());
     TEST_ASSERT_FALSE(w.shouldRetryPreferred(21000 + sixHours - 1));
     TEST_ASSERT_TRUE(w.shouldRetryPreferred(21000 + sixHours));
@@ -229,15 +229,15 @@ void test_retry_preferred_is_offered_after_six_hours_on_a_fallback() {
     TEST_ASSERT_FALSE(w.poll(21000 + sixHours + 19999, false));
     TEST_ASSERT_TRUE(w.poll(21000 + sixHours + 20000, false));
     TEST_ASSERT_EQUAL(1, w.currentIndex());
-    w.poll(21000 + sixHours + 23000, true);
+    (void)w.poll(21000 + sixHours + 23000, true);
     TEST_ASSERT_FALSE(w.shouldRetryPreferred(21000 + sixHours + 24000));      // the six hours start again
     TEST_ASSERT_TRUE(w.shouldRetryPreferred(21000 + 2 * sixHours + 23000));
 }
 
 void test_retry_preferred_is_never_offered_on_the_preferred_network_or_when_disabled() {
     WifiSelector w(kThree, 2);
-    w.poll(0, false);
-    w.poll(1000, true);
+    (void)w.poll(0, false);
+    (void)w.poll(1000, true);
     TEST_ASSERT_FALSE(w.shouldRetryPreferred(4000000000u));
     w.retryPreferred(4000000000u);                // nothing to do
     TEST_ASSERT_TRUE(w.up());
@@ -245,17 +245,17 @@ void test_retry_preferred_is_never_offered_on_the_preferred_network_or_when_disa
     WifiSelectorConfig config;
     config.retryPreferredAfterMs = 0;
     WifiSelector off(kThree, 2, config);
-    off.poll(0, false);
-    off.poll(20000, false);
-    off.poll(21000, true);
+    (void)off.poll(0, false);
+    (void)off.poll(20000, false);
+    (void)off.poll(21000, true);
     TEST_ASSERT_FALSE(off.shouldRetryPreferred(4000000000u));
 
     config.retryPreferredAfterMs = 1000;
     WifiSelector latched(kThree, 2, config);
-    latched.poll(0, false);
-    latched.poll(20000, false);
-    latched.poll(21000, true);
-    latched.poll(23000, true);                    // due: remembered from here on
+    (void)latched.poll(0, false);
+    (void)latched.poll(20000, false);
+    (void)latched.poll(21000, true);
+    (void)latched.poll(23000, true);                    // due: remembered from here on
     TEST_ASSERT_TRUE(latched.shouldRetryPreferred(21500u));       // ... even across a clock rollover
 }
 

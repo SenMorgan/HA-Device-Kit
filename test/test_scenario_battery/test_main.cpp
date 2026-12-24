@@ -88,7 +88,7 @@ bool wake(World& w, uint32_t sleptSeconds, const char* serial = "0123456789ab") 
     state.integer("rssi", -70).str("restart_reason", "deep_sleep").uinteger("awake_ms", 800).num("water_temperature", 21.5f, 1);
     const bool published = state.finish() && mqtt.publish(HA_TOPIC_STATE, state.c_str());
 
-    hakit::saveBlob(w.rtc, kMagic, kVersion, rtc);
+    (void)hakit::saveBlob(w.rtc, kMagic, kVersion, rtc);
     mqtt.disconnect();
     return published;
 }

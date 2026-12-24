@@ -21,3 +21,10 @@ constexpr bool isProjectRtcRange(uint32_t offsetBlocks, size_t bytes) {
 
 }  // namespace esp
 }  // namespace hakit
+
+// Stops the build when an RtcStorage of this range would have capacity 0 (or lose the bytes behind
+// the last full block). At file scope, next to the RtcStorage, with constants:
+//   HAKIT_RTC_RANGE_CHECK(kSafeModeBlock, hakit::SafeModeCounter::kStorageBytes);
+#define HAKIT_RTC_RANGE_CHECK(offsetBlocks, bytes)                                                     \
+    static_assert((bytes) > 0 && (bytes) % 4 == 0 && ::hakit::esp::isProjectRtcRange((offsetBlocks), (bytes)), \
+                  "RTC range " #offsetBlocks ", " #bytes ": it must be a multiple of 4 bytes within blocks 32..125")
