@@ -56,7 +56,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `saveBlob` returns false instead of overwriting an intact blob of another magic: one storage
   holds one blob.
 - `PubSubClientPort` closes the socket after a failed publish or subscribe (the client leaves
-  half a packet on the wire).
+  half a packet on the wire); a packet too large for the client buffer is refused and the
+  connection stays.
 - `StateFilter`: a threshold of zero or less means "any difference", not "always due".
 - `publishIfIdle` is a compile error where the socket cannot report its free send buffer
   (Arduino-ESP32 2.0.x) unless `HAKIT_ALLOW_BLOCKING_PUBLISH_IF_IDLE` is defined.

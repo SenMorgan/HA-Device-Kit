@@ -704,6 +704,67 @@ void test_non_blocking_connect_times_out() {
     TEST_ASSERT_EQUAL(3, port.starts);
 }
 
+// PubSubClient 2.8.0 refuses a packet larger than its buffer before writing a byte. Closing the
+// socket for it would loop for ever: connect, publish the same state, close.
+void test_oversized_publish_on_2_8_0_keeps_the_connection() {
+    Rig r;
+    r.mqtt.wholePacketMustFitBuffer = true;       // buffer 256
+    r.run(100);
+    const std::string big(300, 'x');
+    TEST_ASSERT_FALSE(r.link.publish("dev/state", big.c_str()));
+    TEST_ASSERT_EQUAL(0, r.sock.stops);
+    r.run(100);
+    TEST_ASSERT_EQUAL(0, r.count(LinkEvent::Disconnected));
+    TEST_ASSERT_TRUE(r.link.connected());
+    // The limit is 7 + topic + payload, to the byte.
+    const std::string largest(256 - 7 - strlen("dev/state"), 'y');
+    TEST_ASSERT_TRUE(r.link.publish("dev/state", largest.c_str()));
+    TEST_ASSERT_FALSE(r.link.publish("dev/state", (largest + "y").c_str()));
+    TEST_ASSERT_EQUAL(0, r.sock.stops);
+    TEST_ASSERT_TRUE(r.link.publish("dev/state", "1"));
+    TEST_ASSERT_TRUE(r.broker.has("dev/state", "1"));
+    TEST_ASSERT_EQUAL(0, r.broker.violations);
+}
+
+// PubSubClient3 streams the payload: only 7 + topic must fit.
+void test_oversized_topic_on_3_3_2_keeps_the_connection() {
+    Rig r;
+    r.run(100);
+    const std::string topic(250, 't');
+    TEST_ASSERT_FALSE(r.link.publish(topic.c_str(), "1"));
+    TEST_ASSERT_EQUAL(0, r.sock.stops);
+    TEST_ASSERT_TRUE(r.link.publish("dev/state", "1"));
+}
+
+void test_half_written_publish_still_closes() {
+    for (int wholePacket = 0; wholePacket < 2; ++wholePacket) {
+        Rig r;
+        r.mqtt.wholePacketMustFitBuffer = wholePacket == 1;
+        r.run(100);
+        // 3.3.2: a payload larger than the buffer is streamed, so bytes may be on the wire.
+        const std::string payload(wholePacket == 1 ? 10 : 400, 'x');
+        r.mqtt.failPublishes = 1;
+        TEST_ASSERT_FALSE(r.link.publish("dev/state", payload.c_str()));
+        TEST_ASSERT_EQUAL(1, r.sock.stops);
+    }
+}
+
+// How the port tells the two real clients apart: PubSubClient3 has a publish with a QoS argument.
+struct StreamingClientShape {
+    bool publish(const char*, const uint8_t*, size_t, uint8_t, bool) { return true; }
+};
+struct BufferingClientShape {
+    bool publish(const char*, const uint8_t*, unsigned int, bool) { return true; }
+    bool publish(const char*, const char*, bool) { return true; }
+};
+
+void test_port_recognises_which_client_streams() {
+    StreamingClientShape streaming;
+    BufferingClientShape buffering;
+    TEST_ASSERT_TRUE(hakit::detail::clientStreamsPublish(streaming));
+    TEST_ASSERT_FALSE(hakit::detail::clientStreamsPublish(buffering));
+}
+
 int main(int, char**) {
     UNITY_BEGIN();
     RUN_TEST(test_connect_sequence_order);
@@ -739,5 +800,9 @@ int main(int, char**) {
     RUN_TEST(test_no_will_and_no_discovery_are_allowed);
     RUN_TEST(test_non_blocking_port_connects_then_announces);
     RUN_TEST(test_non_blocking_connect_times_out);
+    RUN_TEST(test_oversized_publish_on_2_8_0_keeps_the_connection);
+    RUN_TEST(test_oversized_topic_on_3_3_2_keeps_the_connection);
+    RUN_TEST(test_half_written_publish_still_closes);
+    RUN_TEST(test_port_recognises_which_client_streams);
     return UNITY_END();
 }

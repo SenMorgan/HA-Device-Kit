@@ -30,8 +30,13 @@ Minimum Home Assistant: 2026.12.2. Tested: 2026.12.2 and 2026.12.3.
    about 10 s and a name lookup for about 14 s.
 3. **A failed `publish` or `subscribe` closes the connection.** The client libraries leave half a
    packet on the wire; the port closes the socket, the will says `offline`, `MqttLink` reports
-   `Disconnected` and connects again after the reconnect pause. With PubSubClient 2.8.0 this also
-   happens for a packet larger than the client buffer: size the buffer (`setBufferSize`).
+   `Disconnected` and connects again after the reconnect pause. A packet that cannot fit the
+   client buffer (PubSubClient 2.8.0: 7 + topic + payload; PubSubClient3: 7 + topic) is refused
+   before anything is written: `publish` returns false and the connection stays. That message is
+   never sent: size the buffer (`setBufferSize`). PubSubClient3 3.3.2 has one upstream bug here
+   (code-read, not run): if `endPublish()` meets a dead connection, the bytes still buffered are
+   not discarded and can prefix the first streamed publish on the next connection; it heals after
+   one more reconnect.
 4. **A received command never survives a disconnect.** The inbox is emptied when the connection is
    lost, in `goOffline()` and before every announce.
 5. **Every non-idempotent `<slug>/+/set` topic belongs in `LinkConfig::clearOnConnect`** (rule

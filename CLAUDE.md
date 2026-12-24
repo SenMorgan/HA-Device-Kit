@@ -98,7 +98,8 @@ rebuild the image or mount the source over it.
 - Home Assistant applies `def_ent_id` again whenever a deleted registry entry is restored: the
   `HA_OID_` overrides are permanent (e9). `migrate_discovery` is never used.
 - PubSubClient (both versions) returns false after a short socket write while still connected,
-  with half a packet on the wire: the port closes the socket.
+  with half a packet on the wire: the port closes the socket. A packet refused up front for its
+  size (nothing written) leaves the connection open.
 - PubSubClient3 3.3.2 streams a publish through its buffer (only 7 + topic must fit); 2.8.0 needs
   the whole packet in the buffer. Both drop incoming packets larger than the buffer silently.
 - Arduino-ESP32 2.0.17: `WiFiClient::availableForWrite()` always returns 0, `setTimeout()` takes

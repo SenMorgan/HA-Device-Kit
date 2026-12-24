@@ -292,5 +292,8 @@ private:
     std::string streamPayload_;
 };
 
+// For PubSubClientPort: which of the two real clients this fake is being.
+inline bool clientStreamsPublish(const FakePubSubClient& client) { return !client.wholePacketMustFitBuffer; }
+
 }  // namespace testing
 }  // namespace hakit

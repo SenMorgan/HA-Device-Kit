@@ -37,6 +37,28 @@ namespace hakit {
 #else
 #define HAKIT_SOCKET_REPORTS_WRITABLE 1
 #endif
+
+namespace detail {
+
+// True for a client that streams a publish through its buffer (PubSubClient3: only 7 + topic must
+// fit), false for one that must hold the whole packet (PubSubClient 2.8.0: 7 + topic + payload).
+// Told apart by the publish with a QoS argument, which only PubSubClient3 has. A fake overloads
+// clientStreamsPublish in its own namespace.
+template <class Client>
+auto hasQosPublish(int) -> decltype(static_cast<Client*>(nullptr)->publish("", static_cast<const uint8_t*>(nullptr), size_t(0), uint8_t(0), false), true) {
+    return true;
+}
+template <class Client>
+bool hasQosPublish(long) {
+    return false;
+}
+template <class Client>
+bool clientStreamsPublish(const Client&) {
+    return hasQosPublish<Client>(0);
+}
+
+}  // namespace detail
+
 template <class Client, class Sock>
 class PubSubClientPort {
 public:
@@ -64,13 +86,15 @@ public:
     PortState state() { return mqtt_.connected() ? PortState::Connected : PortState::Disconnected; }
     void loop() { mqtt_.loop(); }
 
-    // False: the packet was not sent, and the connection has been closed. Both client versions
-    // return false after a short socket write while they still count as connected, with part of
-    // the packet on the wire; a further packet would then be read by the broker as the rest of it.
-    // (They also return false for a packet they refuse before writing: an empty topic, or with
-    // 2.8.0 one larger than the buffer. That is a programming error and costs a reconnect too.)
+    // False: the packet was not sent. A packet that cannot fit the client's buffer (see
+    // refusedUpFront) is refused before a byte is written: the connection stays. After any other
+    // failure the connection has been closed. Both client versions return false after a short
+    // socket write while they still count as connected, with part of the packet on the wire; a
+    // further packet would then be read by the broker as the rest of it.
     bool publish(const char* topic, const uint8_t* payload, size_t length, bool retain) {
-        return closeUnlessSent(static_cast<bool>(mqtt_.publish(topic, payload, length, retain)));
+        const bool sent = static_cast<bool>(mqtt_.publish(topic, payload, length, retain));
+        if (!sent && refusedUpFront(topic, length)) return false;
+        return closeUnlessSent(sent);
     }
 
     bool subscribe(const char* filter) { return closeUnlessSent(static_cast<bool>(mqtt_.subscribe(filter))); }
@@ -102,6 +126,13 @@ public:
     void disconnect() { mqtt_.disconnect(); }
 
 private:
+    // The size check both clients make before writing: MQTT_MAX_HEADER_SIZE (5) + 2 + topic, for
+    // 2.8.0 plus the payload.
+    bool refusedUpFront(const char* topic, size_t length) {
+        using detail::clientStreamsPublish;
+        return publishPacketSize(topic, clientStreamsPublish(mqtt_) ? 0 : length) > static_cast<size_t>(mqtt_.getBufferSize());
+    }
+
     bool closeUnlessSent(bool sent) {
         if (!sent && mqtt_.connected()) sock_.stop();
         return sent;
