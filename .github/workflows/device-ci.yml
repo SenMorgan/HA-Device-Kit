@@ -59,11 +59,14 @@ jobs:
     name: Compile and host tests
     if: ${{ !inputs.contract_only }}
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     env:
       FIRMWARE_ENVS: ${{ inputs.firmware_envs }}
       PRE_BUILD: ${{ inputs.pre_build }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.13"
@@ -87,24 +90,29 @@ jobs:
   contract:
     name: Home Assistant ${{ matrix.ha }}
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
         ha: ${{ fromJSON(inputs.ha_versions) }}
     env:
+      HA_VERSION: ${{ matrix.ha }}
       CONTRACT_DIRS: ${{ inputs.contract_dirs }}
       CONTRACT_TESTS: ${{ inputs.contract_tests }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          persist-credentials: false
           repository: SenMorgan/ha-device-kit
           ref: ${{ inputs.kit_ref }}
           path: .ha-device-kit
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.14"
-      - run: sh .ha-device-kit/contract/install_ha.sh "${{ matrix.ha }}"
+      - run: sh .ha-device-kit/contract/install_ha.sh "$HA_VERSION"
       - run: pip install --no-deps ./.ha-device-kit/contract && pip check
       - name: Lint (rules of docs/RULES.md)
         # The list is split on spaces on purpose.
@@ -117,13 +125,17 @@ jobs:
   checks:
     name: Repository checks
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     env:
       VERSION_FILE: ${{ inputs.version_file }}
       VERSION_DEFINE: ${{ inputs.version_define }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          persist-credentials: false
           repository: SenMorgan/ha-device-kit
           ref: ${{ inputs.kit_ref }}
           path: .ha-device-kit

@@ -18,8 +18,11 @@ jobs:
   native:
     name: Host tests
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.13"
@@ -29,8 +32,11 @@ jobs:
   compile:
     name: Compile the example
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.13"
@@ -42,16 +48,21 @@ jobs:
   contract:
     name: Home Assistant ${{ matrix.ha }}
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
         ha: ["2026.12.2", "2026.12.3"]
+    env:
+      HA_VERSION: ${{ matrix.ha }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.14"
-      - run: sh contract/install_ha.sh "${{ matrix.ha }}"
+      - run: sh contract/install_ha.sh "$HA_VERSION"
       - run: pip install --no-deps ./contract && pip check
       - run: python -m hakit_contract.lint examples/mains_minimal/contract
       - run: pytest contract/experiments contract/tests examples/mains_minimal/contract -q
@@ -59,8 +70,11 @@ jobs:
   checks:
     name: Repository checks
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.13"
