@@ -63,7 +63,7 @@
 #endif
 
 #if HAKIT_DEVICE_CLASS == 'B' && !defined(HAKIT_EXPIRE_AFTER_S)
-#error "A class B device must define HAKIT_EXPIRE_AFTER_S: longest publish interval x 2 + 60 s (rule 7.3)"
+#error "A class B device must define HAKIT_EXPIRE_AFTER_S: 3 x the longest sleep + 60 s (rule 7.3)"
 #endif
 
 /* ---- Helpers ---------------------------------------------------------------------------- */

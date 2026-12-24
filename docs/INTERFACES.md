@@ -250,6 +250,9 @@ template <class Client, class Sock>
 bool publishDiscovery(Client& mqtt, Sock& sock, const DiscoverySource& source);   // retained; on failure sock.stop()
 ```
 
+The shape check is stricter than JSON: it rejects whitespace between tokens and nesting above
+16. The macros emit neither; a hand-written payload must be compact.
+
 `length` is `sizeof(name) - 1`. A serial that is `nullptr` or not 12 characters leaves the slot
 as it is.
 

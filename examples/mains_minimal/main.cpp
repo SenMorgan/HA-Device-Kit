@@ -16,9 +16,6 @@
 #define WIFI_SSID_2 ""
 #define WIFI_PASSWORD_2 ""
 #endif
-#ifndef MQTT_USER                      // rule 10.8: every device has its own broker login, equal to its slug
-#define MQTT_USER HAKIT_SLUG
-#endif
 
 #ifndef RELAY_PIN                      // the on-board LED stands in for the relay (active low)
 #ifdef LED_BUILTIN
@@ -66,7 +63,7 @@ void setup() {
     discovery = hakit::makeDiscoverySource(HA_TOPIC_DISCOVERY, kDiscoveryPayload, sizeof kDiscoveryPayload - 1, serial);
 
     linkConfig.connect.clientId = HAKIT_SLUG;
-    linkConfig.connect.user = MQTT_USER;
+    linkConfig.connect.user = HAKIT_SLUG;          // rule 10.8: the login is the slug
     linkConfig.connect.password = MQTT_PASSWORD;
     linkConfig.connect.willTopic = HA_TOPIC_AVAILABILITY;
     linkConfig.connect.willPayload = HA_PAYLOAD_OFFLINE;

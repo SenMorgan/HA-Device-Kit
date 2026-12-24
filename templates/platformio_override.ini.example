@@ -5,8 +5,7 @@
 ; PlatformIO's interpolation, a command line and a C string. Letters, digits, "-", "_" and "."
 ; are safe.
 ;
-; The broker login of a device is its slug (rule 10.8); the firmware uses HAKIT_SLUG unless
-; MQTT_USER is added below. Only the password is personal.
+; The broker login of a device is its slug (rule 10.8). Only the password is personal.
 
 [override]
 ; One value for both the firmware (OTA_PASSWORD) and the upload (--auth).

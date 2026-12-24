@@ -39,8 +39,14 @@ names to `docs/INTERFACES.md`.
 - [ ] Logic in `lib/` on the kit ports, `src/main.cpp` as board glue.
 - [ ] Class M: `MqttLink`, with every non-idempotent command topic in `clearOnConnect` (rule 5.2;
       a cover: `cover/set` and `cover/position/set`).
+- [ ] Battery devices: on a wake that has **just published** the discovery, wait 1 s before the
+      state (rule 6.10, experiment b4). No pause on ordinary wakes.
 - [ ] Native tests of layers 1 and 2 on the kit fakes, including the golden test that writes
       `contract/discovery.json`.
+- [ ] A native test asserts the firmware's real JSON state document, the whole string, with the
+      keys and value forms of the `state_samples` in `contract/expected.yaml`, as
+      `test/test_scenario_mains` does for the example. The contract tests see only the
+      hand-written samples, never the firmware's output.
 - [ ] `contract/` folder: `expected.yaml`, `test_contract.py`, `pytest.ini`; the lint is clean or
       every exception has a waiver with a reason.
 - [ ] `.github/workflows/ci.yml` from `templates/ci.yml`.
