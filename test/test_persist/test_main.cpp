@@ -9,6 +9,7 @@
 #include <hakit/persist.h>
 #include <hakit/testing/fake_storage.h>
 
+using hakit::eraseStorage;
 using hakit::LoadResult;
 using hakit::loadBlob;
 using hakit::saveBlob;
@@ -334,6 +335,37 @@ void test_damaged_foreign_blob_does_not_block_saving() {
     TEST_ASSERT_EQUAL(LoadResult::Ok, loadBlob(flash, M, V, out));
 }
 
+// The way out after a changed magic (or a moved RTC range): refused, erased, saved.
+void test_erase_storage_lets_a_new_magic_save() {
+    FakeFlash flash;
+    FakeRtc rtc;
+    const Settings old = make(1, 2, "old");
+    TEST_ASSERT_TRUE(saveBlob(flash, M, V, old));
+    TEST_ASSERT_TRUE(saveBlob(flash, M, V, make(3, 4, "newer")));   // both slots hold a blob
+    TEST_ASSERT_TRUE(saveBlob(rtc, M, V, old));
+    hakit::Storage* const storages[] = {&flash, &rtc};
+    for (hakit::Storage* storage : storages) {
+        TEST_ASSERT_FALSE(saveBlob(*storage, M + 1, V, old));
+        TEST_ASSERT_TRUE(eraseStorage(*storage));
+        Settings out = make(7, 7, "keep");
+        TEST_ASSERT_EQUAL(LoadResult::Empty, loadBlob(*storage, M, V, out));
+        TEST_ASSERT_EQUAL(LoadResult::Empty, loadBlob(*storage, M + 1, V, out));
+        TEST_ASSERT_TRUE(saveBlob(*storage, M + 1, V, make(5, 6, "new")));
+        TEST_ASSERT_EQUAL(LoadResult::Ok, loadBlob(*storage, M + 1, V, out));
+        TEST_ASSERT_EQUAL_UINT32(5, out.a);
+    }
+}
+
+void test_erase_storage_reports_a_failure() {
+    FakeFlash flash;
+    TEST_ASSERT_TRUE(saveBlob(flash, M, V, make(1, 2, "old")));
+    flash.failWrites = true;
+    TEST_ASSERT_FALSE(eraseStorage(flash));
+    FakeFlash tiny(2, 8);                              // too small to hold any blob
+    TEST_ASSERT_FALSE(eraseStorage(tiny));
+    TEST_ASSERT_EQUAL(0, tiny.writeCount);
+}
+
 int main(int, char**) {
     UNITY_BEGIN();
     RUN_TEST(test_erased_flash_is_empty);
@@ -353,5 +385,7 @@ int main(int, char**) {
     RUN_TEST(test_second_magic_on_the_same_storage_is_refused);
     RUN_TEST(test_second_magic_is_refused_on_a_single_slot_too);
     RUN_TEST(test_damaged_foreign_blob_does_not_block_saving);
+    RUN_TEST(test_erase_storage_lets_a_new_magic_save);
+    RUN_TEST(test_erase_storage_reports_a_failure);
     return UNITY_END();
 }

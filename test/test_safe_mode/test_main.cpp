@@ -194,6 +194,26 @@ void test_brownout_and_unknown_neither_count_nor_reset() {
     TEST_ASSERT_EQUAL(2, count);
 }
 
+// Another firmware's blob (a moved RTC layout survives an OTA restart) blocks every store: the
+// crash count is lost on each boot. The documented idiom frees the range before begin().
+void test_foreign_blob_blocks_the_counter_until_the_storage_is_erased() {
+    FakeRtc rtc;
+    const uint32_t foreign = 42;
+    TEST_ASSERT_TRUE(hakit::saveBlob(rtc, 0x4F4C4421, 1, foreign));
+    for (int i = 0; i < 10; ++i) TEST_ASSERT_FALSE(boot(rtc, "exception"));
+
+    uint32_t record = 0;
+    TEST_ASSERT_TRUE(hakit::loadBlob(rtc, SafeModeCounter::kMagic, SafeModeCounter::kVersion, record) !=
+                     hakit::LoadResult::Ok);
+    TEST_ASSERT_TRUE(hakit::eraseStorage(rtc));
+    TEST_ASSERT_FALSE(boot(rtc, "exception"));
+    TEST_ASSERT_FALSE(boot(rtc, "exception"));
+    TEST_ASSERT_TRUE(boot(rtc, "exception"));
+    // Its own record is recognised: the idiom does not erase a running count.
+    TEST_ASSERT_EQUAL(hakit::LoadResult::Ok,
+                      hakit::loadBlob(rtc, SafeModeCounter::kMagic, SafeModeCounter::kVersion, record));
+}
+
 int main(int, char**) {
     UNITY_BEGIN();
     RUN_TEST(test_cold_boot_is_not_safe_mode);
@@ -207,5 +227,6 @@ int main(int, char**) {
     RUN_TEST(test_safe_mode_expires_and_a_software_restart_leaves_it);
     RUN_TEST(test_safe_mode_expiry_is_false_outside_safe_mode_and_across_rollover);
     RUN_TEST(test_brownout_and_unknown_neither_count_nor_reset);
+    RUN_TEST(test_foreign_blob_blocks_the_counter_until_the_storage_is_erased);
     return UNITY_END();
 }

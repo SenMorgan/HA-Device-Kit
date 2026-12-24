@@ -22,7 +22,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - MQTT: the port concept with `canPublishNow`, `PubSubClientPort` (PubSubClient3 3.3.2 and
   PubSubClient 2.8.0), `MqttLink` with `publishIfIdle`.
 - Persistence: `Storage`, `BufferStorage`, `loadBlob`, `saveBlob`; ESP glue in `esp/platform.h`
-  with `RtcStorage` and a `FlashStorage` whose sectors are a parameter.
+  with `RtcStorage` and a `FlashStorage` whose sectors are a parameter; `eraseStorage` to free a
+  storage for a new magic.
 - Example firmware `examples/mains_minimal` with compile checks for ESP8266 and ESP32.
 - Experiments for a restored registry entry, hourly and sum statistics, a user-enabled
   diagnostic and the device's area across a migration.

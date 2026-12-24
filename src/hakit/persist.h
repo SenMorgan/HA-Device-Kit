@@ -20,6 +20,7 @@
 // offset; SafeModeCounter counts as a second kind). saveBlob refuses to write, and returns false,
 // when a slot holds an intact blob of another magic. This check covers foreign blobs of up to
 // 240 payload bytes; garbage, erased flash and a damaged foreign blob do not block saving.
+// eraseStorage() frees such a storage for the new magic.
 //
 // The payload is the object's memory image: T must be trivially copyable, and its padding bytes
 // are part of the image. Fill a struct with memset(&s, 0, sizeof s) before setting its fields,
@@ -229,6 +230,26 @@ bool saveBlob(Storage& storage, uint32_t magic, uint16_t version, const T& value
     memcpy(image + detail::kBlobHeader, &value, sizeof(T));
     detail::putLe32(image + 12, detail::blobCrc(image, sizeof(T)));
     return storage.write(static_cast<uint8_t>(target), image, sizeof image);
+}
+
+
+// Invalidates every slot of the storage, whatever magic it holds, so that the next saveBlob
+// succeeds. The way out when saveBlob refuses a foreign blob: after a changed magic, or after an
+// update moved the RTC layout (RTC memory survives an OTA restart). saveBlob never does this itself.
+//
+// Call it only for storage the caller owns, and once:
+//  - flash: in the firmware that changes the layout, when saveBlob returns false and loadBlob does
+//    not return Ok;
+//  - RTC memory (no wear): at boot, whenever loadBlob with the current magic and version does not
+//    return Ok. The content was not usable anyway. SafeModeCounter: see safe_mode.h.
+// False: the storage cannot hold a blob, or a slot could not be written (call it again).
+inline bool eraseStorage(Storage& storage) {
+    if (storage.capacity() < detail::kBlobHeader) return false;
+    uint8_t blank[detail::kBlobHeader];
+    memset(blank, 0xFF, sizeof blank);             // like erased flash: no magic, no plausible length
+    bool erased = storage.slots() > 0;
+    for (uint8_t slot = 0; slot < storage.slots(); ++slot) erased = storage.write(slot, blank, sizeof blank) && erased;
+    return erased;
 }
 
 }  // namespace hakit

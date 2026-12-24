@@ -40,7 +40,9 @@ Minimum Home Assistant: 2026.12.2. Tested: 2026.12.2 and 2026.12.3.
 6. **Broker login.** Each device has its own login, the user name equals the slug (rule 10.8).
 7. **One `Storage` holds one blob (one magic).** A second kind of data needs its own storage
    (another flash region, another RTC range). `SafeModeCounter` is a second kind. `saveBlob`
-   returns false rather than overwrite an intact blob of another magic.
+   returns false rather than overwrite an intact blob of another magic. After a layout change (a
+   new magic, a moved RTC range; RTC memory survives an OTA restart) the project calls
+   `eraseStorage` for storage it owns, section 3.11.
 8. **Zero a struct before filling it** (`memset(&s, 0, sizeof s)`) and before `saveBlob`: padding
    bytes are part of the stored image and of the "unchanged, do not write" comparison.
 9. **`defaultFlashRegion()`'s second slot is the old EEPROM sector.** A project whose old firmware
@@ -413,11 +415,27 @@ class BufferStorage : public Storage { BufferStorage(uint8_t* buffer, size_t siz
 enum class LoadResult : uint8_t { Ok, Empty, Corrupt, VersionMismatch };
 template <class T> LoadResult loadBlob(Storage& storage, uint32_t magic, uint16_t version, T& out);
 template <class T> bool saveBlob(Storage& storage, uint32_t magic, uint16_t version, const T& value);
+bool eraseStorage(Storage& storage);                // invalidates all slots; false: a write failed
 ```
 
 `T` is trivially copyable; a slot needs `sizeof(T) + 16` bytes. `saveBlob` writes nothing when
 the stored bytes are identical, and returns false when a write failed or a slot holds an intact
 blob of another magic.
+
+`eraseStorage` is the only way past that refusal; the kit never calls it. Call it for storage the
+project owns, once:
+
+- flash: in the firmware that changes the layout, when `saveBlob` returns false and `loadBlob`
+  does not return `Ok`;
+- RTC memory (no wear): at boot, whenever `loadBlob` with the current magic and version does not
+  return `Ok`;
+- `SafeModeCounter` swallows a failed store, so a foreign blob silently disables safe mode. Before
+  `begin()`: `uint32_t record; if (loadBlob(rtc, SafeModeCounter::kMagic,
+  SafeModeCounter::kVersion, record) != LoadResult::Ok) eraseStorage(rtc);`
+
+A damaged header that carries the right magic, another version and a length above 240 bytes (and
+not that of `T`) loads as `VersionMismatch`, not `Corrupt`: a longer blob of another version is
+not CRC-checked. Harmless, the next save works.
 
 ### 3.12 `safe_mode.h`
 

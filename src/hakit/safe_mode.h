@@ -13,6 +13,14 @@
 //   // loop() of safe mode: leave it after a while, or a device nobody updates stays dark for good.
 //   if (safeMode.safeModeExpired(millis(), 10 * 60000UL)) ESP.restart();   // "software" resets the count
 //
+// A blob of another magic in this storage (an older firmware used the same RTC range for something
+// else) makes every store fail silently: safe mode is then never entered. When the range belongs to
+// the counter alone, free it before begin():
+//   uint32_t record;            // the size of the counter's record
+//   if (hakit::loadBlob(rtc, hakit::SafeModeCounter::kMagic, hakit::SafeModeCounter::kVersion, record) !=
+//       hakit::LoadResult::Ok) hakit::eraseStorage(rtc);
+// Without a valid record there is no count to lose.
+//
 // Rules:
 //  - "watchdog" and "exception" count as a crash; the count survives in RTC memory.
 //  - "power_on", "external", "software" (also the restart after an OTA update) and "deep_sleep"

@@ -104,7 +104,8 @@ relative paths start from (default: the working directory, which is the project 
   defines `HAKIT_ALLOW_BLOCKING_PUBLISH_IF_IDLE`.
 - **One storage, one blob.** A `Storage` (both of its slots) belongs to one magic number. A second
   kind of data, and `SafeModeCounter`, need a storage of their own; `saveBlob` returns false
-  rather than overwrite an intact blob of another magic.
+  rather than overwrite an intact blob of another magic. After a layout change, `eraseStorage`
+  frees storage the project owns (`docs/INTERFACES.md`, section 3.11).
 - **A failed publish closes the connection.** The client libraries leave half a packet on the
   wire, so the port closes the socket and `MqttLink` connects again after the usual pause.
 - **Commands do not survive a disconnect.** What was received before the connection was lost is
