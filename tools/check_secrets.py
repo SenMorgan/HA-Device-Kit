@@ -12,15 +12,19 @@ c_cpp_properties.json) are never opened.
 
 Findings:
   - a tracked file that must not be tracked: platformio_override.ini, secrets.h, credentials.h,
-    .env, anything under .vscode/;
-  - a literal value for a setting whose name contains PASSWORD or SSID, written as a build flag
-    (-DNAME=value), as a #define with a string, or as "name = value" / "name: value" in an .ini,
-    .example or YAML file;
+    .env, c_cpp_properties.json, anything under .vscode/;
+  - a literal value for a setting whose name contains PASSWORD, SSID or TOKEN, or PASS as a word
+    of its own (MQTT_PASS), written as a build flag (-DNAME=value), as a #define with a string, as
+    "name = value" / "name: value" in an .ini, .example or YAML file, or as name = "value" in a
+    C or C++ source file;
   - a literal value after --auth= anywhere, and after "--auth <value>" (also on the next line)
     in an .ini, .example or YAML file.
-Accepted as "no value": nothing, a value that begins with "***", an interpolation (${section.option},
-or a {name} field of a format string in source code), a YAML !secret. Comment lines of
-configuration files are not read.
+Accepted as "no value": nothing, exactly "***", an interpolation (${section.option}, ${{ expr }},
+or a {name} field of a format string in source code), a YAML !secret.
+
+Commented-out lines count too. In a comment of a configuration file "name = value" is read only
+when the value is one word or one quoted string, and "--auth value" only when the comment starts
+with it: the rest is prose.
 """
 
 from __future__ import annotations
@@ -30,53 +34,64 @@ import re
 import subprocess
 import sys
 
-FORBIDDEN_NAMES = ("platformio_override.ini", "secrets.h", "credentials.h", ".env")
+FORBIDDEN_NAMES = ("platformio_override.ini", "secrets.h", "credentials.h", ".env", "c_cpp_properties.json")
 FORBIDDEN_FOLDERS = (".vscode",)
 CONFIG_SUFFIXES = (".ini", ".example", ".yaml", ".yml", ".cfg", ".conf", ".env")
+SOURCE_SUFFIXES = (".h", ".hpp", ".c", ".cc", ".cpp", ".ino")
 
-_NAME = r"[A-Za-z0-9_]*(?:PASSWORD|SSID)[A-Za-z0-9_]*"
+_NAME = r"[A-Za-z0-9_]*(?:PASSWORD|SSID|TOKEN|(?<![A-Za-z])PASS(?![A-Za-z]))[A-Za-z0-9_]*"
 _BUILD_FLAG = re.compile(rf"-D\s*({_NAME})=(\S*)", re.IGNORECASE)
-_DEFINE = re.compile(rf"^\s*#\s*define\s+({_NAME})\s+(\".*)$", re.IGNORECASE)
+_DEFINE = re.compile(rf"^\s*(?://\s*)?#\s*define\s+({_NAME})\s+(\".*)$", re.IGNORECASE)
 _OPTION = re.compile(rf"^\s*(?:-\s+)?({_NAME})\s*[=:]\s*(.*)$", re.IGNORECASE)
+_ASSIGNMENT = re.compile(rf"\b({_NAME})\s*(?:\[[^\]]*\])?\s*=\s*(\"(?:[^\"\\]|\\.)*\")", re.IGNORECASE)
+_COMMENT_MARK = re.compile(r"^\s*[#;]+\s*")
+_ONE_VALUE = re.compile(r"\"[^\"]*\"|'[^']*'|\S*")
 _AUTH_EQUALS = re.compile(r"--auth[=](\S*)")
 _AUTH_SPACED = re.compile(r"--auth(?:\s+|$)(\S*)")      # configuration files only: prose says "--auth for ..."
 _INTERPOLATION = re.compile(r"\$?\{[^{}]+\}")
 
 
 def is_placeholder(value: str) -> bool:
-    """True for an empty value, ***, an interpolation or a YAML !secret reference."""
+    """True for an empty value, exactly ***, an interpolation or a YAML !secret reference."""
     value = value.strip()
     if value.startswith("!secret"):
         return True
+    value = re.sub(r"\s+[#;][^\"']*$", "", value)           # a trailing comment
+    value = re.sub(r"\$\{\{[^{}]*\}\}", "", value)          # a GitHub Actions expression
     value = _INTERPOLATION.sub("", value)
     value = re.sub(r"\\[nrt]", "", value)               # an escape sequence at the end of a string in source code
     value = re.sub(r"[\"'\\\s]", "", value)
-    if value[:1] in ("#", ";") or value.startswith("***"):     # only a comment follows; the placeholder
+    if value[:1] in ("#", ";"):                        # only a comment follows
         return True
-    return value.strip("().,;:`[]") == ""              # "-DNAME=" quoted in a sentence, or the end of a code line
+    # "-DNAME=" quoted in a sentence, the end of a code line, the placeholder itself
+    return value.strip("().,;:`[]") in ("", "***")
 
 
 def scan_text(name: str, text: str) -> list[tuple[int, str]]:
     """(line number, setting name) of every literal credential in one file."""
     found: list[tuple[int, str]] = []
     config = name.lower().endswith(CONFIG_SUFFIXES)
+    source = name.lower().endswith(SOURCE_SUFFIXES)
     lines = text.splitlines()
     for number, line in enumerate(lines, start=1):
-        if config and line.lstrip().startswith(("#", ";")):
-            continue
+        commented = config and line.lstrip().startswith(("#", ";"))
+        if commented and not _DEFINE.match(line):
+            line = _COMMENT_MARK.sub("", line)
         hits: list[tuple[str, str]] = [(m.group(1), m.group(2)) for m in _BUILD_FLAG.finditer(line)]
         define = _DEFINE.match(line)
         if define:
             hits.append((define.group(1), define.group(2)))
+        if source:
+            hits.extend((m.group(1), m.group(2)) for m in _ASSIGNMENT.finditer(line))
         hits.extend(("--auth", auth.group(1)) for auth in _AUTH_EQUALS.finditer(line))
-        for auth in _AUTH_SPACED.finditer(line) if config else ():
+        for auth in _AUTH_SPACED.finditer(line) if config and (not commented or line.startswith("--auth")) else ():
             value = auth.group(1)
             if not value and auth.end() == len(line.rstrip()) and number < len(lines):
                 value = lines[number].strip()          # "--auth" and its value on two lines of upload_flags
             hits.append(("--auth", value))
         if config and not hits:
             option = _OPTION.match(line)
-            if option:
+            if option and (not commented or _ONE_VALUE.fullmatch(option.group(2).strip())):
                 hits.append((option.group(1), option.group(2)))
         for setting, value in hits:
             if not is_placeholder(value):

@@ -34,7 +34,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `prepare_copy.py` for a rehearsal on a copy of a configuration, and a probe that settled the
   first-state question against a real broker (`docs/EXPERIMENTS.md`, b4).
 - CI: `ci.yml`, the reusable `device-ci.yml` (`contract_only`, `contract_dirs`, `pre_build`),
-  `tools/check_secrets.py`, `tools/check_version.py`, `tools/check_template.py`.
+  `tools/check_secrets.py` (commented-out lines, PASS and TOKEN names and C++ assignments
+  included), `tools/check_version.py`, `tools/check_template.py`.
 - Project templates: `platformio.ini` with an `[override]` section that adds flags and feeds the
   OTA password to the firmware and to `--auth` from one value, the override example, `.gitignore`,
   the CI caller and the contract folder.

@@ -172,6 +172,60 @@ def test_version_of_a_project_define(tmp_path):
                "lib/defs/def.h", "--root", str(tmp_path)).returncode == 0   # what GitHub passes as the ref
 
 
+# Review findings: forms the check used to miss.
+MISSED = {
+    "commented-ini": ("platformio.ini", f";    '-DWIFI_{PW}_2=\"{SECRET}\"'"),
+    "commented-option": ("platformio_override.ini.example", f"; ota_password = {SECRET}"),
+    "commented-yaml": ("device.yaml", f"wifi:\n  # password: \"{SECRET}\""),
+    "commented-define": ("include/config.h", f"// #define MQTT_{PW} \"{SECRET}\""),
+    "commented-auth": ("platformio.ini", f"; upload_flags = --auth={SECRET}"),
+    "mqtt-pass": ("platformio.ini", f"build_flags = -DMQTT_PASS={SECRET}"),
+    "api-token": ("device.yaml", f"api_token: {SECRET}"),
+    "api-token-define": ("include/config.h", f"#define API_TOKEN \"{SECRET}\""),
+    "cpp-assignment": ("src/main.cpp", f"const char* wifiPassword = \"{SECRET}\";"),
+    "cpp-array": ("src/main.cpp", f"static const char mqtt_pass[] = \"{SECRET}\";"),
+    "cpp-member": ("include/config.h", f"    config.apiToken = \"{SECRET}\";"),
+    "stars-then-value": ("platformio.ini", f"ota_password = ***{SECRET}"),
+    "stars-then-value-flag": ("platformio.ini", f"build_flags = '-DWIFI_{PW}=\"***{SECRET}\"'"),
+}
+
+
+@pytest.mark.parametrize("name,text", MISSED.values(), ids=MISSED.keys())
+def test_formerly_missed_value_fails(tmp_git_repo, name, text):
+    track(tmp_git_repo, name, text + "\n")
+    result = run("check_secrets.py", str(tmp_git_repo))
+    assert result.returncode == 1, result.stdout + result.stderr
+    assert name in result.stdout
+    assert SECRET not in result.stdout + result.stderr
+
+
+@pytest.mark.parametrize("name", ["c_cpp_properties.json", "lib/x/c_cpp_properties.json"])
+def test_tracked_cpp_properties_fails_in_any_folder(tmp_git_repo, name):
+    track(tmp_git_repo, name, "{}\n")
+    result = run("check_secrets.py", str(tmp_git_repo))
+    assert result.returncode == 1
+    assert name in result.stdout
+
+
+STILL_CLEAN = [
+    ("platformio.ini", f"; password: set it in the git-ignored override file"),
+    ("platformio.ini", f";    '-DWIFI_{PW}_2=\"***\"'"),
+    ("device.yaml", "# token: !secret api_token"),
+    ("platformio.ini", f"ota_password = ***   ; replace me"),
+    (".github/workflows/x.yml", "  GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}"),
+    ("src/main.cpp", "const char* wifiPassword = \"***\";"),
+    ("src/main.cpp", "if (password == \"\") return;\nconst char* token = nullptr;"),
+    ("src/main.cpp", "const char* bypass = \"off\"; int passed = 1;"),
+]
+
+
+@pytest.mark.parametrize("name,text", STILL_CLEAN, ids=[f"{n}-{i}" for i, (n, _) in enumerate(STILL_CLEAN)])
+def test_new_forms_without_a_value_pass(tmp_git_repo, name, text):
+    track(tmp_git_repo, name, text + "\n")
+    result = run("check_secrets.py", str(tmp_git_repo))
+    assert result.returncode == 0, result.stdout + result.stderr
+
+
 def test_the_kit_versions_agree():
     result = run("check_version.py", "--tag", "v1.0.0", "--kit", "--root", str(TOOLS.parent))
     assert result.returncode == 0, result.stdout

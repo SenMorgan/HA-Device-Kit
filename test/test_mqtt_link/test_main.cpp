@@ -60,7 +60,7 @@ LinkConfig makeConfig(const hakit::DiscoverySource* source) {
     LinkConfig config;
     config.connect.clientId = "dev";
     config.connect.user = "dev";
-    config.connect.password = "secret";
+    config.connect.password = "***";
     config.connect.willTopic = HA_TOPIC_AVAILABILITY;
     config.connect.willPayload = HA_PAYLOAD_OFFLINE;
     config.subscriptions = kSubscriptions;
@@ -170,7 +170,7 @@ void test_connect_sequence_order() {
     // Client id, credentials, will and the port's settings.
     TEST_ASSERT_EQUAL_STRING("dev", r.mqtt.lastClientId.c_str());
     TEST_ASSERT_EQUAL_STRING("dev", r.mqtt.lastUser.c_str());
-    TEST_ASSERT_EQUAL_STRING("secret", r.mqtt.lastPassword.c_str());
+    TEST_ASSERT_EQUAL_STRING("***", r.mqtt.lastPassword.c_str());
     const int session = r.broker.sessionOf("dev");
     TEST_ASSERT_TRUE(session >= 0);
     TEST_ASSERT_NOT_NULL(r.broker.willOf(session));
