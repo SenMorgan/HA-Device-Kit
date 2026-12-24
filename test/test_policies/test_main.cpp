@@ -304,6 +304,20 @@ void test_latch_reset() {
     TEST_ASSERT_FALSE(latch.isFresh(1));
 }
 
+// A threshold of zero (or less) means "publish on any difference", not "publish in every loop".
+void test_filter_zero_threshold_means_any_difference() {
+    const float thresholds[2] = {0.0f, -1.0f};
+    StateFilter<2> f(thresholds);
+    const float a[2] = {1.0f, 5.0f};
+    f.markPublished(a, 0);
+    TEST_ASSERT_FALSE(f.isDue(a, 1000));
+    const float b[2] = {1.0f, 5.5f};
+    TEST_ASSERT_TRUE(f.isDue(b, 1000));
+    const float c[2] = {1.001f, 5.0f};
+    TEST_ASSERT_TRUE(f.isDue(c, 1000));
+    TEST_ASSERT_TRUE(f.isDue(a, 300000));         // the heartbeat still applies
+}
+
 int main(int, char**) {
     UNITY_BEGIN();
     RUN_TEST(test_filter_first_call_is_due);
@@ -316,6 +330,7 @@ int main(int, char**) {
     RUN_TEST(test_filter_not_marked_is_retried);
     RUN_TEST(test_filter_invalidate_forces);
     RUN_TEST(test_filter_across_rollover);
+    RUN_TEST(test_filter_zero_threshold_means_any_difference);
     RUN_TEST(test_reconnect_first_attempt_is_due_at_once);
     RUN_TEST(test_reconnect_sequence_5_10_20_40_60_60);
     RUN_TEST(test_reconnect_success_resets_to_5);

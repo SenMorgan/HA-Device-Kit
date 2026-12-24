@@ -31,6 +31,7 @@ public:
 
     // True if never published, if any |value - lastPublished| >= minChange, if any value changed
     // between NaN and a number, or if heartbeatMs has passed since the last publish.
+    // A minChange of zero or less means "any difference".
     bool isDue(const float (&values)[N], uint32_t now) const {
         if (!published_) return true;
         if (now - publishedAt_ >= heartbeatMs_) return true;
@@ -38,7 +39,8 @@ public:
             const bool wasNan = isnan(last_[i]);
             const bool isNan = isnan(values[i]);
             if (wasNan != isNan) return true;
-            if (!isNan && fabsf(values[i] - last_[i]) >= minChange_[i]) return true;
+            if (isNan) continue;
+            if (minChange_[i] > 0.0f ? fabsf(values[i] - last_[i]) >= minChange_[i] : values[i] != last_[i]) return true;
         }
         return false;
     }
