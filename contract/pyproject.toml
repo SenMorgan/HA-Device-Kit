@@ -1,0 +1,20 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "hakit-contract"
+version = "1.0.0"
+description = "Contract tests that run real Home Assistant core code against a device's MQTT discovery payload"
+requires-python = ">=3.14.2"
+license = "MIT"
+dependencies = [
+    "pytest-homeassistant>=2026.12.2",
+    "PyYAML",
+]
+
+[project.entry-points.pytest11]
+hakit_contract = "hakit_contract.ha"
+
+[tool.setuptools]
+packages = ["hakit_contract"]
