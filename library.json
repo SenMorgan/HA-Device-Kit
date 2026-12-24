@@ -1,0 +1,12 @@
+{
+  "name": "ha-device-kit",
+  "version": "1.0.0",
+  "description": "Shared firmware code, test fakes and Home Assistant contract tests for home-made MQTT devices",
+  "keywords": "home-assistant, mqtt, discovery, esp8266, esp32",
+  "license": "MIT",
+  "frameworks": "*",
+  "platforms": "*",
+  "export": {
+    "include": ["src", "library.json", "LICENSE", "README.md"]
+  }
+}

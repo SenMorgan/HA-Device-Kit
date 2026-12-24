@@ -1,0 +1,142 @@
+#pragma once
+
+// Writer for the flat JSON state document of rule 4.2, into a caller-supplied buffer.
+//
+//   char buffer[160];
+//   hakit::JsonState state(buffer, sizeof buffer);
+//   state.num("temperature", t, 1).integer("rssi", rssi).str("restart_reason", reason);
+//   if (state.finish()) publish(state.c_str(), state.length());
+//
+// Guarantees:
+//  - NaN and infinity are written as null (Home Assistant shows "unknown").
+//  - If anything does not fit, the writer fails for good: finish() returns false and the
+//    buffer holds the empty string. A truncated document can never be published.
+//  - Nothing is ever written outside buffer[0 .. size - 1].
+//
+// Keys are written as they are: they must be plain identifiers (the <key> of rule 3.3).
+
+#include <math.h>
+#include <stddef.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <string.h>
+
+namespace hakit {
+
+class JsonState {
+public:
+    // size counts the terminating NUL. Writes '{'.
+    JsonState(char* buffer, size_t size) : buffer_(buffer), size_(buffer == nullptr ? 0 : size) {
+        appendChar('{');
+    }
+
+    // A number with a fixed count of decimals. NaN or infinity -> null.
+    JsonState& num(const char* key, float value, uint8_t decimals) {
+        if (!isfinite(value)) return null(key);
+        if (appendKey(key)) appendFormat("%.*f", static_cast<int>(decimals), static_cast<double>(value));
+        return *this;
+    }
+
+    JsonState& integer(const char* key, long value) {
+        if (appendKey(key)) appendFormat("%ld", value);
+        return *this;
+    }
+
+    JsonState& uinteger(const char* key, unsigned long value) {
+        if (appendKey(key)) appendFormat("%lu", value);
+        return *this;
+    }
+
+    // A string; nullptr -> null. Escapes '"', '\\' and control characters.
+    JsonState& str(const char* key, const char* value) {
+        if (value == nullptr) return null(key);
+        if (!appendKey(key)) return *this;
+        appendChar('"');
+        for (const char* p = value; *p != '\0' && !failed_; ++p) {
+            const unsigned char c = static_cast<unsigned char>(*p);
+            if (c == '"' || c == '\\') {
+                appendChar('\\');
+                appendChar(static_cast<char>(c));
+            } else if (c < 0x20) {
+                appendFormat("\\u%04x", static_cast<unsigned>(c));
+            } else {
+                appendChar(static_cast<char>(c));
+            }
+        }
+        appendChar('"');
+        return *this;
+    }
+
+    JsonState& null(const char* key) {
+        if (appendKey(key)) appendText("null");
+        return *this;
+    }
+
+    // Writes '}'. False if anything did not fit; the buffer then holds "".
+    bool finish() {
+        if (!finished_) {
+            appendChar('}');
+            finished_ = !failed_;
+        }
+        return !failed_;
+    }
+
+    const char* c_str() const { return size_ == 0 ? "" : buffer_; }
+    size_t length() const { return length_; }
+
+private:
+    void fail() {
+        failed_ = true;
+        length_ = 0;
+        if (size_ > 0) buffer_[0] = '\0';
+    }
+
+    // Room for n more characters and the NUL?
+    bool fits(size_t n) const { return !failed_ && size_ > 0 && n < size_ - length_; }
+
+    void appendChar(char c) {
+        if (finished_ || !fits(1)) return fail();
+        buffer_[length_++] = c;
+        buffer_[length_] = '\0';
+    }
+
+    void appendText(const char* text) {
+        const size_t n = strlen(text);
+        if (finished_ || !fits(n)) return fail();
+        memcpy(buffer_ + length_, text, n + 1);
+        length_ += n;
+    }
+
+    template <class... Args>
+    void appendFormat(const char* format, Args... args) {
+        if (finished_ || !fits(0)) return fail();
+        const size_t room = size_ - length_;        // includes the NUL
+        const int n = snprintf(buffer_ + length_, room, format, args...);
+        if (n < 0 || static_cast<size_t>(n) >= room) return fail();
+        length_ += static_cast<size_t>(n);
+    }
+
+    // Writes the separator and "key":  Returns false once the writer has failed.
+    bool appendKey(const char* key) {
+        if (key == nullptr) {
+            fail();
+            return false;
+        }
+        if (!first_) appendChar(',');
+        first_ = false;
+        appendChar('"');
+        if (!failed_) appendText(key);
+        appendChar('"');
+        appendChar(':');
+        return !failed_;
+    }
+
+    char* buffer_;
+    size_t size_;
+    size_t length_ = 0;
+    bool first_ = true;
+    bool failed_ = false;
+    bool finished_ = false;
+};
+
+}  // namespace hakit
