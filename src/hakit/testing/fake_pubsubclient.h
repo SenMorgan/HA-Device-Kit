@@ -14,6 +14,9 @@
 //    write: part of the packet is on the wire and the connection is still up. Any further packet
 //    on that connection is counted in FakeBroker::violations and lost, so closing the socket is the
 //    only correct reaction. linkDown and a dead session fail without this effect.
+//  - connect() refuses a null client id or will message and a CONNECT packet that does not fit
+//    bufferSize. PubSubClient 2.8.0 does not refuse the null: it reads address 0.
+//  - The byte behind a received payload is 0xA5, not 0: the real buffer holds old data there.
 //  - The fake socket's writable value is not reduced by what is published.
 
 #include <stddef.h>
@@ -120,9 +123,17 @@ public:
             state_ = kConnectFailed;
             return false;
         }
-        Will will;
         const bool hasWill = willTopic != nullptr;
-        if (hasWill) will = Will{willTopic, willMessage == nullptr ? "" : willMessage, willRetain};
+        size_t length = 15;                            // 5 fixed header, 7 protocol, flags, keep-alive
+        const bool fits = addString(length, id) &&
+                          (!hasWill || (addString(length, willTopic) && addString(length, willMessage))) &&
+                          (user == nullptr || (addString(length, user) && (pass == nullptr || addString(length, pass))));
+        if (!fits) {
+            state_ = kConnectFailed;
+            return false;
+        }
+        Will will;
+        if (hasWill) will = Will{willTopic, willMessage, willRetain};
         session_ = broker_.connect(lastClientId, hasWill ? &will : nullptr);
         state_ = session_ >= 0 ? kConnected : kConnectFailed;
         return session_ >= 0;
@@ -164,7 +175,7 @@ public:
             std::vector<char> topic(m.topic.begin(), m.topic.end());
             topic.push_back('\0');
             std::vector<uint8_t> payload(m.payload.begin(), m.payload.end());
-            payload.push_back(0);                      // room behind the payload, as in the real buffer
+            payload.push_back(0xA5);                   // not terminated: old data, as in the real buffer
             callback_(topic.data(), payload.data(), m.payload.size());
         }
         return true;
@@ -191,12 +202,14 @@ public:
         return broker_.publish(session_, Message{t, std::string(reinterpret_cast<const char*>(payload), length), retained});
     }
 
-    // Streaming is not limited by the buffer.
+    // The payload is not limited by the buffer, the topic is.
     bool beginPublish(const char* topic, size_t length, bool retained) {
         if (!usable()) return false;
+        const std::string t = topic == nullptr ? "" : topic;
+        if (t.empty() || 7 + t.size() > bufferSize) return false;
         if (!startPacket()) return true;
         streaming_ = true;
-        streamTopic_ = topic == nullptr ? "" : topic;
+        streamTopic_ = t;
         streamRetained_ = retained;
         streamAnnounced_ = length;
         streamPayload_.clear();
@@ -249,6 +262,13 @@ public:
 
 private:
     enum : int { kConnected = 0, kDisconnected = -1, kConnectFailed = -2, kConnectionLost = -3 };
+
+    // One string of the CONNECT packet, as CHECK_STRING_LENGTH of the real client judges it.
+    bool addString(size_t& length, const char* text) const {
+        if (text == nullptr) return false;
+        length += 2 + std::string(text).size();
+        return length <= bufferSize;
+    }
 
     bool usable() { return !linkDown && connected(); }
 

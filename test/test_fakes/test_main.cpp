@@ -453,8 +453,44 @@ void test_golden_round_trip() {
     TEST_ASSERT_FALSE(hakit::testing::matchesGolden("test/test_fakes/no_such_file.json", text, sizeof text - 1));
 }
 
+// PubSubClient3 3.3.2 checks every string of the CONNECT packet: null, or no room left in the buffer,
+// stops the socket and fails the attempt.
+void test_connect_refuses_what_the_real_client_cannot_send() {
+    Rig r;
+    TEST_ASSERT_FALSE(r.mqtt.connect(nullptr, nullptr, nullptr));
+    TEST_ASSERT_FALSE(r.mqtt.connect("d", nullptr, nullptr, "d/availability", 1, true, nullptr));
+    TEST_ASSERT_FALSE(r.mqtt.connected());
+    // 15 bytes of header, then 2 + length per string: "d" and "u" take 6, 233 remain of 256.
+    TEST_ASSERT_FALSE(r.mqtt.connect("d", "u", std::string(234, 'p').c_str()));
+    TEST_ASSERT_TRUE(r.mqtt.connect("d", "u", std::string(233, 'p').c_str()));
+}
+
+// In the real buffer the byte behind the payload is whatever was there before.
+void test_payload_is_not_terminated() {
+    Rig r;
+    int behind = -1;
+    r.mqtt.setCallback([&behind](char*, uint8_t* payload, size_t length) { behind = payload[length]; });
+    r.mqtt.connect("d", nullptr, nullptr);
+    r.mqtt.subscribe("d/x/set");
+    r.broker.publishFrom("d/x/set", "ON");
+    r.mqtt.loop();
+    TEST_ASSERT_TRUE(behind > 0);
+}
+
+void test_streamed_publish_needs_a_topic_that_fits() {
+    Rig r;
+    r.mqtt.connect("d", nullptr, nullptr);
+    TEST_ASSERT_FALSE(r.mqtt.beginPublish("", 1, false));
+    TEST_ASSERT_FALSE(r.mqtt.beginPublish(nullptr, 1, false));
+    TEST_ASSERT_FALSE(r.mqtt.beginPublish(std::string(250, 't').c_str(), 1, false));
+    TEST_ASSERT_TRUE(r.mqtt.beginPublish(std::string(249, 't').c_str(), 1, false));
+}
+
 int main(int, char**) {
     UNITY_BEGIN();
+    RUN_TEST(test_connect_refuses_what_the_real_client_cannot_send);
+    RUN_TEST(test_payload_is_not_terminated);
+    RUN_TEST(test_streamed_publish_needs_a_topic_that_fits);
     RUN_TEST(test_retained_is_delivered_on_subscribe_with_flag);
     RUN_TEST(test_retained_replay_precedes_later_publishes);
     RUN_TEST(test_empty_retained_payload_deletes);
