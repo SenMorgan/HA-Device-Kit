@@ -158,8 +158,114 @@ void test_restart_begins_again_with_the_preferred_network() {
     TEST_ASSERT_EQUAL(0, w.currentIndex());
 }
 
+// Review gap: a success wipes the failure history of that network (and only of that one).
+void test_success_clears_the_failure_count_of_that_network() {
+    WifiSelector w(kThree, 2);
+    w.poll(0, false);
+    w.poll(20000, false);                         // home failed
+    w.poll(40000, false);                         // backup failed -> home again
+    TEST_ASSERT_EQUAL(1, w.failures(0));
+    TEST_ASSERT_EQUAL(60000u, w.penaltyMs(0));
+    w.poll(41000, true);                          // home is up
+    TEST_ASSERT_EQUAL(0, w.failures(0));
+    TEST_ASSERT_EQUAL(0u, w.penaltyMs(0));
+    TEST_ASSERT_EQUAL(1, w.failures(1));
+}
+
+// The link is up but the broker has not answered for minutes: the project gives the network up.
+void test_give_up_penalises_the_current_network_and_starts_the_next() {
+    WifiSelector w(kThree, 3);
+    w.poll(0, false);
+    w.poll(1000, true);
+    TEST_ASSERT_TRUE(w.up());
+    w.giveUp(300000);
+    TEST_ASSERT_FALSE(w.up());
+    TEST_ASSERT_EQUAL(1, w.failures(0));
+    TEST_ASSERT_TRUE(w.poll(300010, true));       // the old link may still be up: begin() the next anyway
+    TEST_ASSERT_EQUAL(1, w.currentIndex());
+    TEST_ASSERT_EQUAL_STRING("backup", w.current().ssid);
+    TEST_ASSERT_FALSE(w.poll(300020, false));
+    w.poll(303000, true);
+    TEST_ASSERT_TRUE(w.up());
+    TEST_ASSERT_EQUAL(1, w.currentIndex());
+}
+
+void test_give_up_with_one_network_starts_it_again() {
+    WifiSelector w(kThree, 1);
+    w.poll(0, false);
+    w.poll(1000, true);
+    w.giveUp(5000);
+    TEST_ASSERT_TRUE(w.poll(5010, true));
+    TEST_ASSERT_EQUAL(0, w.currentIndex());
+    w.giveUp(6000);                               // during an attempt: counted as its failure
+    TEST_ASSERT_EQUAL(2, w.failures(0));
+    WifiSelector idle(kThree, 2);
+    idle.giveUp(0);                               // before anything was started: nothing to give up
+    TEST_ASSERT_EQUAL(0, idle.failures(0));
+    TEST_ASSERT_TRUE(idle.poll(10, false));
+    TEST_ASSERT_EQUAL(0, idle.currentIndex());
+}
+
+// On a fallback network the selector says when it is time to try the preferred one again, but
+// it never drops the link itself: the project does that when nothing is moving.
+void test_retry_preferred_is_offered_after_six_hours_on_a_fallback() {
+    const uint32_t sixHours = 6u * 3600u * 1000u;
+    WifiSelector w(kThree, 2);
+    w.poll(0, false);
+    w.poll(20000, false);                         // home failed -> backup
+    w.poll(21000, true);
+    TEST_ASSERT_EQUAL(1, w.currentIndex());
+    TEST_ASSERT_FALSE(w.shouldRetryPreferred(21000 + sixHours - 1));
+    TEST_ASSERT_TRUE(w.shouldRetryPreferred(21000 + sixHours));
+    TEST_ASSERT_FALSE(w.poll(21000 + sixHours, true));            // nothing happens by itself
+    TEST_ASSERT_TRUE(w.up());
+    TEST_ASSERT_EQUAL(1, w.currentIndex());
+
+    w.retryPreferred(21000 + sixHours);           // the project: now it is safe; then WiFi.begin(current())
+    TEST_ASSERT_EQUAL(0, w.currentIndex());
+    TEST_ASSERT_FALSE(w.up());
+    TEST_ASSERT_FALSE(w.shouldRetryPreferred(21000 + sixHours + 1));
+    // The preferred network is still away: after the attempt timeout the fallback is started again.
+    TEST_ASSERT_FALSE(w.poll(21000 + sixHours + 19999, false));
+    TEST_ASSERT_TRUE(w.poll(21000 + sixHours + 20000, false));
+    TEST_ASSERT_EQUAL(1, w.currentIndex());
+    w.poll(21000 + sixHours + 23000, true);
+    TEST_ASSERT_FALSE(w.shouldRetryPreferred(21000 + sixHours + 24000));      // the six hours start again
+    TEST_ASSERT_TRUE(w.shouldRetryPreferred(21000 + 2 * sixHours + 23000));
+}
+
+void test_retry_preferred_is_never_offered_on_the_preferred_network_or_when_disabled() {
+    WifiSelector w(kThree, 2);
+    w.poll(0, false);
+    w.poll(1000, true);
+    TEST_ASSERT_FALSE(w.shouldRetryPreferred(4000000000u));
+    w.retryPreferred(4000000000u);                // nothing to do
+    TEST_ASSERT_TRUE(w.up());
+
+    WifiSelectorConfig config;
+    config.retryPreferredAfterMs = 0;
+    WifiSelector off(kThree, 2, config);
+    off.poll(0, false);
+    off.poll(20000, false);
+    off.poll(21000, true);
+    TEST_ASSERT_FALSE(off.shouldRetryPreferred(4000000000u));
+
+    config.retryPreferredAfterMs = 1000;
+    WifiSelector latched(kThree, 2, config);
+    latched.poll(0, false);
+    latched.poll(20000, false);
+    latched.poll(21000, true);
+    latched.poll(23000, true);                    // due: remembered from here on
+    TEST_ASSERT_TRUE(latched.shouldRetryPreferred(21500u));       // ... even across a clock rollover
+}
+
 int main(int, char**) {
     UNITY_BEGIN();
+    RUN_TEST(test_success_clears_the_failure_count_of_that_network);
+    RUN_TEST(test_give_up_penalises_the_current_network_and_starts_the_next);
+    RUN_TEST(test_give_up_with_one_network_starts_it_again);
+    RUN_TEST(test_retry_preferred_is_offered_after_six_hours_on_a_fallback);
+    RUN_TEST(test_retry_preferred_is_never_offered_on_the_preferred_network_or_when_disabled);
     RUN_TEST(test_first_poll_starts_the_first_network);
     RUN_TEST(test_link_up_ends_the_attempt_and_clears_failures);
     RUN_TEST(test_timeout_moves_to_the_next_network);
