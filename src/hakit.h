@@ -13,5 +13,11 @@
 #include "hakit/restart_reason.h"
 #include "hakit/discovery.h"
 #include "hakit/persist.h"
+#include "hakit/state_filter.h"
+#include "hakit/reconnect_policy.h"
+#include "hakit/discovery_schedule.h"
+#include "hakit/inbox.h"
+#include "hakit/freshness_latch.h"
+#include "hakit/wifi_selector.h"
 
 // Not included here: "hakit/discovery_macros.h" needs the project identity macros first.
