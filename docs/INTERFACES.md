@@ -70,9 +70,12 @@ Minimum Home Assistant: 2026.12.2. Tested: 2026.12.2 and 2026.12.3.
 13. **First state after a first-ever discovery** needs a pause on a real broker, see
     docs/EXPERIMENTS.md, b4. Class M has it (10 s). Class B: see rule 6.10.
 14. **Do not name a global `link`** (`unistd.h` declares a function of that name).
-15. **ESP8266: add `HAKIT_CRASH_MARK_CALLBACK();` to one .cpp** (section 3.14). Without it a
-    panic, `abort`, failed assert or failed `new` restarts as `software`, which resets the crash
-    count: a firmware that panics in `setup()` never reaches safe mode.
+15. **ESP8266: add `HAKIT_CRASH_MARK_CALLBACK();` to the `src/` file that contains `setup()`**
+    (section 3.14). Without it a panic, `abort`, failed assert or failed `new` restarts as
+    `software`, which resets the crash count. In `lib/` it is silently left out of the firmware.
+    Even with it, safe mode does not catch a panic in a global constructor or in `setup()` before
+    `SafeModeCounter::begin()`, nor crashes that come later than `stableAfterMs` (default 60 s)
+    after the boot: the count is cleared by then and never accumulates.
 16. **Native tests** run with the project root as the working directory; a native environment
     needs `-DUNITY_INCLUDE_DOUBLE` for assertions on `double`.
 
@@ -511,14 +514,16 @@ const char* restartReasonFromEsp32(int espResetReason);
 
 namespace hakit::esp {                               // ESP8266 and ESP32
 const char* restartReason();
-HAKIT_CRASH_MARK_CALLBACK();                         // file scope, one .cpp; empty on ESP32
+HAKIT_CRASH_MARK_CALLBACK();                         // file scope, the src/ file with setup(); empty on ESP32
 uint32_t uptimeSeconds();                            // no rollover after 49.7 days
 void serialNumber(char out[13]);                     // 12 hex digits of the MAC address
 template <class Sock> void setTcpTimeout(Sock& sock, uint16_t ms);
 
 // ESP8266 only
+// kRtc* and isProjectRtcRange: rtc_layout.h, pure, included by hakit.h
 constexpr uint32_t kRtcFirstFreeBlock = 32;  constexpr uint32_t kRtcBlocks = 128;
 constexpr uint32_t kRtcCrashMarkBlock = 126;         // blocks 126..127, the crash mark
+constexpr bool isProjectRtcRange(uint32_t offsetBlocks, size_t bytes);   // blocks 32..125; else RtcStorage has capacity 0
 void markCrashFromCallback(const struct rst_info* info);   // for a project's own custom_crash_callback
 class RtcStorage : public Storage { RtcStorage(uint32_t offsetBlocks, size_t bytes); };
 constexpr size_t kFlashSectorBytes = 4096;
@@ -548,7 +553,29 @@ disassembly, not run). Panic, `abort`, assert, failed `new` and stack smashing t
 `HAKIT_CRASH_MARK_CALLBACK()` the crash handler writes the mark, and `restartReason()` of the next
 boot says `exception` and removes it. `ESP.restart()` and an OTA restart leave no mark. A project
 with its own `custom_crash_callback` calls `markCrashFromCallback(info)` inside it; defining both
-is a build error. ESP32 (core 2.0.17) reports `exception` after a panic by itself.
+in `src/` is a build error. ESP32 (core 2.0.17) reports `exception` after a panic by itself.
+
+The macro (or the project's own callback) belongs in the `src/` file that contains `setup()`.
+PlatformIO archives `lib/` libraries and the core's weak `custom_crash_callback` already satisfies
+the reference, so a `lib/` file that holds only the macro is never linked, without any message.
+Check the built firmware:
+
+```
+~/.platformio/packages/toolchain-xtensa/bin/xtensa-lx106-elf-nm .pio/build/<env>/firmware.elf | grep " custom_crash_callback$"
+```
+
+`T` (strong): the mark is written. `W` (the core's empty one): it is not.
+
+**Not covered, even with the macro:**
+
+- a panic in a global constructor, or in `setup()` before `SafeModeCounter::begin()`: nothing
+  counts it and the device loops;
+- a crash later than `stableAfterMs` after the boot: `poll` has cleared the count, so such crashes
+  never accumulate.
+
+A mark is removed only by the next call of `restartReason()`. One left by firmware that has the
+macro and never calls it stays in RTC memory until a power cut, and can make a later `software`
+restart count as one crash.
 
 ### 3.15 `testing/*.h` (host tests, namespace `hakit::testing`)
 

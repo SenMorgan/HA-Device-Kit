@@ -28,6 +28,9 @@ inline bool markCrash(Storage& storage, uint32_t reason) {
     return storage.write(0, reinterpret_cast<const uint8_t*>(mark), sizeof mark);
 }
 
+// The mark stays until a boot reads it: one left behind by firmware that never calls
+// restartReason() can later turn one deliberate restart into one counted crash.
+//
 // Once per boot. Removes a mark, if there is one, and returns the restart reason to report:
 // "exception" for a marked boot that the chip calls "software", otherwise restartReason as it is.
 // Without a mark nothing is written.

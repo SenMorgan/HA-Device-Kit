@@ -6,6 +6,7 @@
 #include <unity.h>
 
 #include <hakit/crash_mark.h>
+#include <hakit/rtc_layout.h>
 #include <hakit/safe_mode.h>
 #include <hakit/testing/fake_storage.h>
 
@@ -61,6 +62,27 @@ void test_half_a_mark_is_no_mark() {
     TEST_ASSERT_EQUAL_STRING("software", consumeCrashMark(rtc, "software"));
 }
 
+void test_a_check_word_without_the_magic_is_no_mark() {
+    FakeRtc rtc;
+    markCrash(rtc, 254);
+    rtc.raw()[0] ^= 0x01;                      // the magic
+    TEST_ASSERT_EQUAL_STRING("software", consumeCrashMark(rtc, "software"));
+}
+
+void test_a_project_range_stays_clear_of_eboot_and_the_mark() {
+    using hakit::esp::isProjectRtcRange;
+    TEST_ASSERT_TRUE(isProjectRtcRange(32, 376));          // blocks 32..125: everything there is
+    TEST_ASSERT_TRUE(isProjectRtcRange(125, 4));
+    TEST_ASSERT_FALSE(isProjectRtcRange(32, 380));         // reaches block 126
+    TEST_ASSERT_FALSE(isProjectRtcRange(32, 384));
+    TEST_ASSERT_FALSE(isProjectRtcRange(126, 8));
+    TEST_ASSERT_FALSE(isProjectRtcRange(127, 4));
+    TEST_ASSERT_FALSE(isProjectRtcRange(31, 8));           // eboot
+    TEST_ASSERT_FALSE(isProjectRtcRange(0xFFFFFFFFu, 8));  // no overflow
+    TEST_ASSERT_FALSE(isProjectRtcRange(32, static_cast<size_t>(-4)));
+    static_assert(hakit::esp::kRtcCrashMarkBlock + hakit::kCrashMarkBytes / 4 == hakit::esp::kRtcBlocks, "the mark fits");
+}
+
 void test_a_storage_that_is_too_small_is_refused() {
     FakeRtc rtc(hakit::kCrashMarkBytes - 4);
     TEST_ASSERT_FALSE(markCrash(rtc, 254));
@@ -89,6 +111,8 @@ int main(int, char**) {
     RUN_TEST(test_only_a_software_reason_is_replaced_and_any_boot_consumes);
     RUN_TEST(test_garbage_after_power_on_is_no_crash_and_nothing_is_written);
     RUN_TEST(test_half_a_mark_is_no_mark);
+    RUN_TEST(test_a_check_word_without_the_magic_is_no_mark);
+    RUN_TEST(test_a_project_range_stays_clear_of_eboot_and_the_mark);
     RUN_TEST(test_a_storage_that_is_too_small_is_refused);
     RUN_TEST(test_a_panic_loop_reaches_safe_mode);
     return UNITY_END();

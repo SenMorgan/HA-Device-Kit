@@ -107,7 +107,8 @@ and history and statistics continue.
 - [ ] OTA round trip with `--host_port=41000` (the same version, then the next); a wrong password
       is refused; OTA is refused while something moves.
 - [ ] Mains device: a deliberately crashing build reaches safe mode and is replaced by OTA. On
-      ESP8266 crash it with `abort()` and a failed `new`, and check `HAKIT_CRASH_MARK_CALLBACK()`.
+      ESP8266 crash it with `abort()` and a failed `new`, and check that
+      `nm firmware.elf` shows `T custom_crash_callback` (INTERFACES 3.14).
 - [ ] Battery device: awake time and wake success rate over at least 50 cycles, not worse than
       the recorded baseline; low-battery cut-off tested from a bench supply.
 - [ ] 24-hour soak: heap flat, reconnect count explained, no `unavailable` gaps in Home Assistant.

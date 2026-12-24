@@ -26,7 +26,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   storage for a new magic.
 - `HAKIT_CRASH_MARK_CALLBACK()` and `crash_mark.h`: on ESP8266 a panic, `abort`, failed assert or
   failed `new` is reported as `exception` and counts towards safe mode instead of looking like a
-  deliberate restart.
+  deliberate restart. `RtcStorage` ranges end before the mark's blocks 126..127 (`rtc_layout.h`).
 - Example firmware `examples/mains_minimal` with compile checks for ESP8266 and ESP32.
 - Experiments for a restored registry entry, hourly and sum statistics, a user-enabled
   diagnostic and the device's area across a migration.
