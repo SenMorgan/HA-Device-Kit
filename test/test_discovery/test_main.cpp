@@ -221,8 +221,31 @@ void test_previous_retained_config_survives_a_failed_update() {
     TEST_ASSERT_TRUE(hakit::publishDiscovery(r.mqtt, r.sock, r.src));
 }
 
+// The build-time shape check of HAKIT_DISCOVERY (the payloads above passed it, or this file
+// would not compile).
+#define WELL_FORMED(text) hakit::detail::discoveryIsWellFormed(text, sizeof(text) - 1)
+static_assert(WELL_FORMED("{\"a\":[1,-2.5e3,true,false,null],\"b\":{\"c\":\"x \\\" y\"}}"), "valid JSON is accepted");
+static_assert(!WELL_FORMED("{\"min\":(1)}"), "a number in parentheses");
+static_assert(!WELL_FORMED("{\"min\":MIN_SPEED}"), "an unexpanded macro name");
+static_assert(!WELL_FORMED("{\"name\":\"5\" pipe\"}"), "an unescaped quote");
+static_assert(!WELL_FORMED("{\"a\":[1}"), "brackets that do not match");
+static_assert(!WELL_FORMED("{\"a\":1}}"), "one brace too many");
+static_assert(!WELL_FORMED("{\"a\":1},{\"b\":2}"), "two documents");
+static_assert(!WELL_FORMED("{\"a\":\"x"), "an open string");
+static_assert(!WELL_FORMED("[1]"), "not an object");
+static_assert(!WELL_FORMED(""), "empty");
+
+void test_shape_check_also_works_at_run_time() {
+    TEST_ASSERT_TRUE(hakit::detail::discoveryIsWellFormed(kM, sizeof kM - 1));
+    const char tab[] = "{\"a\":\"x\ty\"}";       // a control character inside a string
+    TEST_ASSERT_FALSE(hakit::detail::discoveryIsWellFormed(tab, sizeof tab - 1));
+    const char nested[] = "{\"a\":[[[[[[[[[[[[[[[[1]]]]]]]]]]]]]]]]}";             // deeper than the check follows
+    TEST_ASSERT_FALSE(hakit::detail::discoveryIsWellFormed(nested, sizeof nested - 1));
+}
+
 int main(int, char**) {
     UNITY_BEGIN();
+    RUN_TEST(test_shape_check_also_works_at_run_time);
     RUN_TEST(test_class_m_payload_matches_expected_file);
     RUN_TEST(test_class_b_payload_matches_expected_file);
     RUN_TEST(test_topic_macros);

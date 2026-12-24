@@ -18,11 +18,63 @@
 #define HAKIT_DISCOVERY_MAX_BYTES 16384
 #endif
 
-// Defines the payload and checks its size at build time. Use at namespace scope, end with ';'.
+namespace hakit {
+namespace detail {
+
+// A coarse JSON check that runs in the compiler: quotes and brackets are balanced, and outside
+// strings there is nothing but punctuation, numbers and true/false/null. It catches what the
+// macros can get wrong: a number argument written in parentheses or as an unexpanded macro name,
+// and a quote that was not escaped in a text argument. It does not replace the contract tests.
+constexpr bool discoveryIsWellFormed(const char* text, size_t length) {
+    if (length < 2 || text[0] != '{' || text[length - 1] != '}') return false;
+    char open[16] = {};
+    size_t depth = 0;
+    bool inString = false;
+    for (size_t i = 0; i < length; ++i) {
+        const char c = text[i];
+        if (inString) {
+            if (c == '\\') {
+                if (++i >= length) return false;
+            } else if (c == '"') {
+                inString = false;
+            } else if (static_cast<unsigned char>(c) < 0x20) {
+                return false;
+            }
+            continue;
+        }
+        if (c == '"') {
+            inString = true;
+        } else if (c == '{' || c == '[') {
+            if (depth == sizeof open) return false;
+            open[depth++] = c;
+        } else if (c == '}' || c == ']') {
+            if (depth == 0 || open[depth - 1] != (c == '}' ? '{' : '[')) return false;
+            --depth;
+            if (depth == 0 && i != length - 1) return false;
+        } else {
+            bool allowed = false;
+            for (const char* p = ",:-+.0123456789eEtrufalsn"; *p != '\0'; ++p) allowed = allowed || *p == c;
+            if (!allowed) return false;
+        }
+    }
+    return !inString && depth == 0;
+}
+
+}  // namespace detail
+}  // namespace hakit
+
+// Defines the payload and checks its size and its JSON shape at build time. Use at namespace
+// scope, end with ';'.
+// The array is "static": include the header that holds it in ONE translation unit only (the one
+// that builds the DiscoverySource). Every further translation unit that includes it gets its own
+// copy of the payload in flash.
 #define HAKIT_DISCOVERY(name, json)                                                                   \
     static const char name[] PROGMEM = json;                                                          \
     static_assert(sizeof(name) > 256, "Discovery payload looks truncated");                           \
-    static_assert(sizeof(name) - 1 <= HAKIT_DISCOVERY_MAX_BYTES, "Discovery payload is too large")
+    static_assert(sizeof(name) - 1 <= HAKIT_DISCOVERY_MAX_BYTES, "Discovery payload is too large");   \
+    static_assert(hakit::detail::discoveryIsWellFormed(json, sizeof(json) - 1),                       \
+                  "Discovery payload is not well-formed JSON: check number arguments (no parentheses, " \
+                  "no undefined macro names) and escape quotes inside text arguments")
 
 namespace hakit {
 
