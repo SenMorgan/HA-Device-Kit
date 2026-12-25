@@ -793,7 +793,7 @@ Assistant version; `check_secrets.py`; on a tag `check_version.py`.
 
 Tools: `tools/check_secrets.py [root]` (tracked files only; never prints a value),
 (a value meant to be public is waived in the tracked file `.check-secrets-allow`, one line
-`file SETTING  # reason`; MQTT, OTA and WIFI settings cannot be waived),
+`file SETTING digest  # reason`, where the tool prints the digest; MQTT, OTA and WIFI settings cannot be waived),
 `tools/flash_image.py -e ENV --ip IP [--sha256 HEX] [--dry-run] IMAGE` (uploads a prebuilt image, for
 example a rollback; never prints the OTA password),
 `tools/check_version.py --tag vX.Y.Z (--kit | --define NAME --file PATH) [--root DIR]`,
