@@ -25,7 +25,9 @@ public name), `docs/EXPERIMENTS.md` (what Home Assistant really does and how it 
 
 ## Commands
 
-If `pio` is not on PATH: `~/.platformio/penv/Scripts/pio.exe`. Native tests
+If `pio` is not on PATH: `~/.platformio/penv/Scripts/pio.exe`. CI installs PlatformIO 6.2.0. Windows is also blind to what a 64-bit `long` and gcc 13 with `-Werror`
+find: before a release run the native tests on Linux too, with 6.2.0 in a virtual environment and
+`PLATFORMIO_CORE_DIR` set to a folder of its own (the shared `~/.platformio` stays as it is). Native tests
 run with the repository root as the working directory.
 
 ```powershell
@@ -82,8 +84,8 @@ rebuild the image or mount the source over it.
   `device-ci.yml` (`kit_ref` default) follows.
 - `CHANGELOG.md` in Keep a Changelog format; a major release has a **Migration** section.
 - Release: update the versions and the changelog; `chore: release vX.Y.Z`;
-  `git tag -a vX.Y.Z -m "vX.Y.Z"`; `git push origin main --follow-tags`; wait for the tag's CI
-  run; `gh release create vX.Y.Z --notes-file <changelog section>`. No binaries. A published tag
+  `git push origin main` and wait for a green CI run; only then
+  `git tag -a vX.Y.Z -m "vX.Y.Z"`, `git push origin vX.Y.Z` and wait for the tag's CI run; `gh release create vX.Y.Z --notes-file <changelog section>`. No binaries. A published tag
   is never moved or reused. Pushing and publishing are the owner's decision.
 - A new Home Assistant version: add `contract/requirements-ha-<version>.txt`
   (`contract/ha_requirements.py`), add it to both CI matrices, run every layer.

@@ -51,7 +51,7 @@ The first release. "Changed" lists what differs from the untagged versions proje
 - `HAKIT_RTC_RANGE_CHECK(offsetBlocks, bytes)`: a wrong RTC range stops the build.
 - Safe mode in the example firmware.
 - `tools/flash_image.py`: uploads a prebuilt image (a rollback) over ArduinoOTA. It takes the core
-  folder from PlatformIO, refuses an image for the other chip and keeps the OTA password off the
+  folder from PlatformIO (or uses the only installed one when that lookup fails), refuses an image for the other chip and keeps the OTA password off the
   command line.
 - `tools/check_secrets.py`: waivers in `.check-secrets-allow`, each bound to one file, one setting
   and the digest of one value.
@@ -89,6 +89,8 @@ The first release. "Changed" lists what differs from the untagged versions proje
 - `FakePubSubClient` refuses a CONNECT the real client cannot send (null strings, larger than the
   buffer) and a streamed publish without a fitting topic; a received payload is not terminated.
 - `check_secrets.py` also sees a value in parentheses, in braces and behind a line continuation.
+- `parseIntInRange` is exact where `long` has 64 bits (host tests on Linux), at its limits too.
+- The host tests build with gcc 13 on Linux (`-Wnonnull` in the port check of `MqttLink`).
 - CI: the checkout token is not kept on disk, jobs end after 30 minutes.
 - The fakes follow the real client and broker more closely: 1072 writable bytes, PubSubClient3
   buffer behaviour by default, `connect()` while connected, oversized incoming packets dropped.

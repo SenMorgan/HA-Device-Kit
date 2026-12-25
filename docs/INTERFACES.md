@@ -497,14 +497,15 @@ class SafeModeCounter {
     void poll(uint32_t now);
     void clear();
     bool safeModeExpired(uint32_t now, uint32_t afterMs) const;
-    bool storageOk() const;                                 // after begin(): the count can be kept
+    bool storageOk() const;                                 // after begin(): the count is really kept
     bool safeMode() const;
     uint8_t crashBoots() const;
 };
 ```
 
 `storageOk()` false means that safe mode will never be entered: the storage is too small, not ready
-or holds a blob of another magic, or a write failed. Check it after `begin()` and report it.
+or holds a blob of another magic, or the last write failed. True is proven: `begin()` found an
+earlier record, or wrote one (also for a count of 0) and read it back. Check it after `begin()` and report it.
 `examples/mains_minimal/main.cpp` shows the whole pattern.
 
 `watchdog` and `exception` count (ESP8266: a panic only with the crash mark, section 3.14); `power_on`, `external`, `software`, `deep_sleep` reset;
