@@ -4,6 +4,14 @@
   "description": "Shared firmware code, test fakes and Home Assistant contract tests for home-made MQTT devices",
   "keywords": "home-assistant, mqtt, discovery, esp8266, esp32",
   "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/SenMorgan/ha-device-kit.git"
+  },
+  "authors": {
+    "name": "SenMorgan",
+    "url": "https://github.com/SenMorgan"
+  },
   "frameworks": "*",
   "platforms": "*",
   "export": {
