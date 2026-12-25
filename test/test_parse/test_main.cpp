@@ -3,6 +3,7 @@
 
 #include <limits.h>
 #include <locale.h>
+#include <stdio.h>
 #include <string.h>
 
 #include <unity.h>
@@ -184,7 +185,25 @@ void test_int_full_long_range_does_not_overflow() {
     rejectInt("9223372036854775808", lo, hi);              // 2^63: beyond a 64-bit long, far beyond a 32-bit one
     rejectInt("-9223372036854775809", lo, hi);
     rejectInt("18446744073709551616", lo, hi);
+    // The limits of this host's long, and one beyond them in both directions.
     long value = -1;
+    char text[32];
+    snprintf(text, sizeof text, "%ld", hi);
+    TEST_ASSERT_TRUE(intIn(text, lo, hi, value));
+    TEST_ASSERT_TRUE(value == hi);
+    ++text[strlen(text) - 1];                              // ...7 -> ...8, for 32 and for 64 bits
+    rejectInt(text, lo, hi);
+    snprintf(text, sizeof text, "%ld.0", lo);
+    TEST_ASSERT_TRUE(intIn(text, lo, hi, value));
+    TEST_ASSERT_TRUE(value == lo);
+    ++text[strlen(text) - 3];                              // ...8.0 -> ...9.0
+    rejectInt(text, lo, hi);
+    // Neighbours a double cannot tell apart (64-bit long only).
+    snprintf(text, sizeof text, "%ld", hi - 1);
+    TEST_ASSERT_TRUE(intIn(text, lo, hi, value));
+    TEST_ASSERT_TRUE(value == hi - 1);
+    snprintf(text, sizeof text, "%ld", hi);
+    rejectInt(text, lo, hi - 1);
     TEST_ASSERT_TRUE(intIn("2147483647", lo, hi, value));
     TEST_ASSERT_EQUAL(2147483647L, value);
     TEST_ASSERT_TRUE(intIn("-2147483648", lo, hi, value));

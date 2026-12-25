@@ -72,19 +72,27 @@ inline bool parseNumber(const uint8_t* payload, size_t length, double& value) {
 inline bool parseIntInRange(const uint8_t* payload, size_t length, long lo, long hi, long& value) {
     double parsed = 0;
     if (!parseNumber(payload, length, parsed)) return false;
-    // Every digit after the point must be 0: "50.00000000000000000001" is 50.0 as a double.
+    // The syntax is checked. Every digit after the point must be 0: "50.00000000000000000001" is 50.0 as a double.
     size_t point = 0;
     while (point < length && payload[point] != '.') ++point;
     for (size_t i = point + 1; i < length; ++i) {
         if (payload[i] != '0') return false;
     }
-    if (parsed != floor(parsed)) return false;
-    // Compare as double before converting: a value beyond long must not reach the cast.
-    if (parsed < static_cast<double>(lo) || parsed > static_cast<double>(hi)) return false;
-    // With a 64-bit long, LONG_MAX itself is not a double: the comparison above lets 2^63 through.
-    const double beyondLong = 2.0 * static_cast<double>(LONG_MAX / 2 + 1);     // 2^31 or 2^63, exact
-    if (parsed >= beyondLong || parsed < -beyondLong) return false;
-    value = static_cast<long>(parsed);
+    // Converted digit by digit, not from the double: a 64-bit long holds numbers a double rounds, at
+    // its limits too. Collected as a negative number, because LONG_MIN has no positive counterpart.
+    const bool negative = payload[0] == '-';
+    long whole = 0;
+    for (size_t i = negative ? 1 : 0; i < point; ++i) {
+        const int digit = payload[i] - '0';
+        if (whole < LONG_MIN / 10 || whole * 10 < LONG_MIN + digit) return false;     // beyond long
+        whole = whole * 10 - digit;
+    }
+    if (!negative) {
+        if (whole < -LONG_MAX) return false;
+        whole = -whole;
+    }
+    if (whole < lo || whole > hi) return false;
+    value = whole;
     return true;
 }
 
