@@ -252,12 +252,43 @@ void test_storage_ok_reports_a_failed_write() {
     SafeModeCounter counter(flash);
     TEST_ASSERT_FALSE(counter.begin("exception", 0));
     TEST_ASSERT_FALSE(counter.storageOk());
+    // Also on a boot that has no crash to count: the answer must not wait for the first crash.
+    SafeModeCounter quiet(flash);
+    TEST_ASSERT_FALSE(quiet.begin("power_on", 0));
+    TEST_ASSERT_FALSE(quiet.storageOk());
+    flash.failWrites = false;
+    TEST_ASSERT_FALSE(quiet.begin("power_on", 0));
+    TEST_ASSERT_TRUE(quiet.storageOk());
+    TEST_ASSERT_EQUAL(0, quiet.crashBoots());
+}
+
+// The record is created once; a valid one is proof enough on the following boots (flash wear).
+void test_a_boot_without_a_crash_writes_only_the_first_record() {
+    FakeFlash flash;
+    for (int i = 0; i < 5; ++i) {
+        SafeModeCounter counter(flash);
+        TEST_ASSERT_FALSE(counter.begin("power_on", 0));
+        TEST_ASSERT_TRUE(counter.storageOk());
+        TEST_ASSERT_EQUAL(1, flash.writeCount);
+    }
+}
+
+// A write that claims success and stores nothing.
+void test_storage_ok_does_not_trust_a_write_that_kept_nothing() {
+    struct Forgetful : FakeRtc {
+        bool write(uint8_t, const uint8_t*, size_t) override { return true; }
+    } rtc;
+    SafeModeCounter counter(rtc);
+    TEST_ASSERT_FALSE(counter.begin("power_on", 0));
+    TEST_ASSERT_FALSE(counter.storageOk());
 }
 
 int main(int, char**) {
     UNITY_BEGIN();
     RUN_TEST(test_storage_ok_tells_whether_the_count_can_be_kept);
     RUN_TEST(test_storage_ok_reports_a_failed_write);
+    RUN_TEST(test_a_boot_without_a_crash_writes_only_the_first_record);
+    RUN_TEST(test_storage_ok_does_not_trust_a_write_that_kept_nothing);
     RUN_TEST(test_cold_boot_is_not_safe_mode);
     RUN_TEST(test_three_crashes_in_a_row_enter_safe_mode);
     RUN_TEST(test_stable_run_clears_the_counter);

@@ -56,10 +56,10 @@ public:
     // Once per boot, before anything that can crash. restartReason: a token of restart_reason.h.
     // Returns true when the device must enter safe mode.
     [[nodiscard]] bool begin(const char* restartReason, uint32_t now) {
-        storageOk_ = storageIsUsable();
         Record record = {0, {0, 0, 0}};
         const bool valid = loadBlob(storage_, kMagic, kVersion, record) == LoadResult::Ok;
         const uint8_t before = valid ? record.count : 0;
+        storageOk_ = valid;                        // store() decides again
         count_ = before;
         if (is(restartReason, "watchdog") || is(restartReason, "exception")) {
             if (count_ < 255) ++count_;
@@ -67,7 +67,9 @@ public:
                    is(restartReason, "deep_sleep")) {
             count_ = 0;
         }
-        if (count_ != before) store();
+        // Without a record of ours one is written even for a count of 0: it proves that the storage keeps it.
+        if (count_ != before || !valid) store();
+        storageOk_ = storageOk_ && storageIsUsable();
         startedAt_ = now;
         settled_ = count_ == 0;
         safeMode_ = count_ >= threshold_;
@@ -98,7 +100,8 @@ public:
 
     // Valid after begin(). False: the count cannot be kept, so safe mode will never be entered. The
     // storage is too small (an RtcStorage with an invalid range has capacity 0), not ready (FlashStorage
-    // before begin()), holds a blob of another magic, or a write failed.
+    // before begin()), holds a blob of another magic, or the last write failed. True is proven: begin()
+    // found a record of an earlier boot or has just written one and read it back.
     bool storageOk() const { return storageOk_; }
 
     bool safeMode() const { return safeMode_; }
@@ -114,7 +117,9 @@ private:
 
     void store() {
         const Record record = {count_, {0, 0, 0}};
-        if (!saveBlob(storage_, kMagic, kVersion, record)) storageOk_ = false;     // only the count is lost
+        Record stored = {0, {0, 0, 0}};
+        storageOk_ = saveBlob(storage_, kMagic, kVersion, record) &&               // on failure only the count is lost
+                     loadBlob(storage_, kMagic, kVersion, stored) == LoadResult::Ok && stored.count == count_;
     }
 
     // The conditions under which saveBlob refuses; nothing is written.
