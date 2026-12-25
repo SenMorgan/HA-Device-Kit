@@ -25,6 +25,8 @@ import sys
 ESP32_APP_MAGIC = bytes.fromhex("3254cdab")
 ESP32_APP_MAGIC_AT = 32
 
+ESPOTA_FLAGS = "--(?:ip|host_ip|port|host_port|auth|file|spiffs|debug|progress|timeout|md5-target)|-[iIpPafsdrtm]"
+
 FRAMEWORKS = {
     "espressif8266": "framework-arduinoespressif8266",
     "espressif32": "framework-arduinoespressif32",
@@ -65,8 +67,8 @@ def parse_flags(flags):
     if not isinstance(flags, str):
         flags = "\n".join(flags or [])
     auth = host_port = device_port = None
-    # A new flag begins at a "-" behind white space; anything else belongs to the value.
-    for flag in re.split(r"\s+(?=--?[A-Za-z])", flags.strip()):
+    # Only a flag that espota.py knows begins a new one; anything else belongs to the value.
+    for flag in re.split(r"\s+(?=(?:%s)(?:[=\s]|$))" % ESPOTA_FLAGS, flags.strip()):
         match = re.match(r"(--?[A-Za-z_]+)[=\s]\s*(.+)$", flag, re.DOTALL)
         if not match:
             continue
@@ -104,6 +106,40 @@ print("\\n" + json.dumps(answer))
 """
 
 
+def secrets_of(options):
+    """Every value of the environment that may be a credential: the password and the -D values."""
+    found = {parse_flags(options.get("upload_flags"))[0] or ""}
+    flags = options.get("build_flags") or ""
+    for value in re.findall(r"-D\s*\w+=(.*)", flags if isinstance(flags, str) else "\n".join(flags)):
+        found.add(value.strip().strip("\\\"' "))
+    return sorted(filter(None, found), key=len, reverse=True)
+
+
+def explain(problem, run, options):
+    """The problem and the end of the child's error output, without any credential."""
+    text = (run.stderr or "").strip()
+    for secret in secrets_of(options):
+        text = mask(text, secret)
+    return "%s (exit code %d)%s" % (problem, run.returncode, "\n  " + text[-600:].replace("\n", "\n  ") if text else "")
+
+
+def fallback_dir(options, reason):
+    """The core folder without PlatformIO's help, only where there is no choice to get wrong."""
+    print(reason)
+    match = re.match(r"(?:platformio/)?(espressif8266|espressif32)\s*(?:@[^/:]*)?$", str(options.get("platform") or "").strip())
+    if not match or options.get("platform_packages") or os.environ.get("PLATFORMIO_PACKAGES_DIR"):
+        sys.exit("cannot tell the Arduino core of this environment, nothing uploaded")
+    packages = os.path.join(core_dir(), "packages")
+    name = FRAMEWORKS[match.group(1)]
+    found = [entry for entry in (os.listdir(packages) if os.path.isdir(packages) else [])
+             if entry == name or entry.startswith(name + "@")]
+    if len(found) != 1:
+        sys.exit("%d versions of %s are installed, cannot tell which one belongs to this environment, nothing uploaded"
+                 % (len(found), name))
+    print("using the only installed core: %s" % found[0])
+    return match.group(1), os.path.join(packages, found[0])
+
+
 def framework_dir(options):
     """-> (platform name, folder of the Arduino core this environment builds with)."""
     info = subprocess.run([find_pio(), "system", "info", "--json-output"],
@@ -111,17 +147,23 @@ def framework_dir(options):
     try:
         python = json.loads(info.stdout)["python_exe"]["value"]
     except (ValueError, KeyError, TypeError):
-        sys.exit("cannot ask PlatformIO for its Python")
+        return fallback_dir(options, explain("cannot ask PlatformIO for its Python", info, options))
     packages = options.get("platform_packages") or []
     if isinstance(packages, str):
         packages = [line.strip() for line in packages.split("\n") if line.strip()]
     request = {"platform": options.get("platform") or "", "platform_packages": packages, "frameworks": FRAMEWORKS}
-    run = subprocess.run([python, "-c", PACKAGE_DIR_SCRIPT], input=json.dumps(request),
-                         capture_output=True, text=True, encoding="utf-8")
+    # -I: not the project folder on the module path, a json.py there would run instead of the real one.
     try:
+        run = subprocess.run([python, "-I", "-X", "utf8", "-c", PACKAGE_DIR_SCRIPT], input=json.dumps(request),
+                             capture_output=True, text=True, encoding="utf-8")
+    except OSError as error:
+        return fallback_dir(options, "cannot start PlatformIO's Python: %s" % type(error).__name__)
+    try:
+        if run.returncode != 0:
+            raise ValueError
         answer = json.loads(run.stdout.strip().split("\n")[-1])
     except ValueError:
-        sys.exit("cannot ask PlatformIO for the framework of this environment")
+        return fallback_dir(options, explain("cannot ask PlatformIO for the framework of this environment", run, options))
     if not answer:
         sys.exit("the platform of this environment is not installed, build the project once")
     if answer["name"] not in FRAMEWORKS:
@@ -141,7 +183,7 @@ runpy.run_path(sys.argv[0], run_name="__main__")
 
 
 def run_espota(espota, arguments):
-    return subprocess.run([sys.executable, "-X", "utf8", "-c", RUN_ESPOTA], input=json.dumps([espota] + arguments).encode("ascii"),
+    return subprocess.run([sys.executable, "-I", "-X", "utf8", "-c", RUN_ESPOTA], input=json.dumps([espota] + arguments).encode("ascii"),
                           stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
 
 

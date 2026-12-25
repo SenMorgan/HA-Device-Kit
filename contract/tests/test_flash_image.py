@@ -31,6 +31,9 @@ if __name__ == "__main__":
 """
 
 
+REAL_FRAMEWORK_DIR = flash_image.framework_dir
+
+
 @pytest.fixture
 def project(tmp_path, monkeypatch):
     tools = tmp_path / "core" / "tools"
@@ -63,6 +66,8 @@ def seen(project):
     (["-a abc"], ("abc", None, None)),
     (['<auth>="abc"'], ("abc", None, None)),
     (["<auth>=two words"], ("two words", None, None)),
+    (["<auth>=ab -cd"], ("ab -cd", None, None)),
+    ("--host_port=41000 <auth>=ab -cd --ef --port=3232", ("ab -cd --ef", "41000", "3232")),
     (["<auth>=a-b--c=d"], ("a-b--c=d", None, None)),
     (["--spiffs", "<auth>=abc"], ("abc", None, None)),
     (None, (None, None, None)),
@@ -87,6 +92,76 @@ def test_upload_passes_the_settings_and_hides_the_password(project, monkeypatch,
 def test_failure_of_espota_is_the_exit_code(project, monkeypatch):
     (project["tools"] / "exit").write_text("1")
     assert run(monkeypatch, project) == 1
+
+
+def test_modules_in_the_project_folder_are_not_imported(project, monkeypatch, tmp_path):
+    """The working directory is the project: its json.py must not run in the process that holds the password."""
+    (tmp_path / "json.py").write_text("raise SystemExit(77)\n")
+    monkeypatch.chdir(tmp_path)
+    assert run(monkeypatch, project) == 0
+
+
+# ---- the lookup of the core folder: a stand-in for PlatformIO's Python package --------------------
+
+@pytest.fixture
+def lookup(tmp_path, monkeypatch):
+    """PlatformIO answers with this Python, whose isolated mode has no platformio package: the lookup fails."""
+    core = tmp_path / "pio-core"
+    (core / "packages").mkdir(parents=True)
+    monkeypatch.setenv("PLATFORMIO_CORE_DIR", str(core))
+    monkeypatch.delenv("PLATFORMIO_PACKAGES_DIR", raising=False)
+    monkeypatch.setattr(flash_image, "find_pio", lambda: "pio")
+    state = {"packages": core / "packages", "stderr": "ImportError: cannot import name 'PlatformBase'", "exit": 1, "stdout": ""}
+
+    def fake_run(command, **kwargs):
+        if command[0] == "pio":
+            return subprocess.CompletedProcess(command, 0, stdout=json.dumps({"python_exe": {"value": "python"}}), stderr="")
+        assert "-I" in command
+        return subprocess.CompletedProcess(command, state["exit"], stdout=state["stdout"], stderr=state["stderr"])
+
+    monkeypatch.setattr(flash_image.subprocess, "run", fake_run)
+    return state
+
+
+OPTIONS = {"platform": "espressif8266@4.2.1", "upload_flags": ["--au" + "th=" + WORD],
+           "build_flags": ["-DWIFI_" + "SSID=\"home-net\"", "-D MQTT_HOST=broker-host"]}
+
+
+def test_failed_lookup_shows_the_reason_and_uses_the_only_core(lookup, capsys):
+    (lookup["packages"] / "framework-arduinoespressif8266").mkdir()
+    lookup["stderr"] += "\n" + WORD + " home-net broker-host " + repr(WORD)
+    assert REAL_FRAMEWORK_DIR(OPTIONS) == ("espressif8266", str(lookup["packages"] / "framework-arduinoespressif8266"))
+    printed = "".join(capsys.readouterr())
+    assert "ImportError: cannot import name" in printed
+    for secret in (WORD, repr(WORD)[1:-1], "home-net", "broker-host"):
+        assert secret not in printed
+
+
+@pytest.mark.parametrize("folders,change", [
+    ([], {}),
+    (["framework-arduinoespressif8266", "framework-arduinoespressif8266@3.0.2"], {}),
+    (["framework-arduinoespressif8266"], {"platform_packages": ["framework-arduinoespressif8266@3.0.2"]}),
+    (["framework-arduinoespressif8266"], {"platform": "https://example.invalid/espressif8266.zip"}),
+    (["framework-arduinoespressif8266"], {"platform": "espressif32@6.11.0"}),
+    (["framework-arduinoespressif8266"], {"platform": "atmelavr"}),
+])
+def test_failed_lookup_is_an_error_when_in_doubt(lookup, folders, change):
+    for folder in folders:
+        (lookup["packages"] / folder).mkdir()
+    with pytest.raises(SystemExit, match="nothing uploaded"):
+        REAL_FRAMEWORK_DIR({**OPTIONS, **change})
+
+
+@pytest.mark.parametrize("answer,message", [
+    ({}, "platform of this environment is not installed"),
+    ({"name": "atmelavr"}, "unsupported platform"),
+    ({"name": "espressif8266", "dir": None}, "Arduino core of this environment is not installed"),
+])
+def test_a_clear_answer_of_platformio_has_no_fallback(lookup, answer, message):
+    (lookup["packages"] / "framework-arduinoespressif8266").mkdir()
+    lookup.update(exit=0, stdout="noise\n" + json.dumps(answer))
+    with pytest.raises(SystemExit, match=message):
+        REAL_FRAMEWORK_DIR(OPTIONS)
 
 
 def test_dry_run_uploads_nothing(project, monkeypatch):
