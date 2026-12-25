@@ -29,6 +29,7 @@
 #include <string.h>
 
 #include <type_traits>
+#include <utility>
 
 #include "discovery.h"
 #include "discovery_schedule.h"
@@ -229,17 +230,17 @@ private:
     // The port concept of mqtt_port.h: a missing member fails here, naming it.
     static void checkPort() {
         static_assert(sizeof(static_cast<bool>(Port::kBlockingConnect)) > 0, "Port needs kBlockingConnect");
-        static_assert(sizeof((static_cast<Port*>(nullptr)->startConnect(ConnectOptions()), 0)) > 0, "Port needs startConnect");
-        static_assert(sizeof(static_cast<Port*>(nullptr)->state() == PortState::Connected) > 0, "Port needs state");
-        static_assert(sizeof((static_cast<Port*>(nullptr)->loop(), 0)) > 0, "Port needs loop");
-        static_assert(sizeof(static_cast<bool>(static_cast<Port*>(nullptr)->publish("", static_cast<const uint8_t*>(nullptr), size_t(0), false))) > 0,
+        static_assert(sizeof((std::declval<Port&>().startConnect(ConnectOptions()), 0)) > 0, "Port needs startConnect");
+        static_assert(sizeof(std::declval<Port&>().state() == PortState::Connected) > 0, "Port needs state");
+        static_assert(sizeof((std::declval<Port&>().loop(), 0)) > 0, "Port needs loop");
+        static_assert(sizeof(static_cast<bool>(std::declval<Port&>().publish("", static_cast<const uint8_t*>(nullptr), size_t(0), false))) > 0,
                       "Port needs publish");
-        static_assert(sizeof(static_cast<bool>(static_cast<Port*>(nullptr)->subscribe(""))) > 0, "Port needs subscribe");
-        static_assert(sizeof(static_cast<bool>(static_cast<Port*>(nullptr)->publishDiscovery(*static_cast<const DiscoverySource*>(nullptr)))) > 0,
+        static_assert(sizeof(static_cast<bool>(std::declval<Port&>().subscribe(""))) > 0, "Port needs subscribe");
+        static_assert(sizeof(static_cast<bool>(std::declval<Port&>().publishDiscovery(std::declval<const DiscoverySource&>()))) > 0,
                       "Port needs publishDiscovery");
-        static_assert(sizeof(static_cast<bool>(static_cast<Port*>(nullptr)->canPublishNow(size_t(0)))) > 0, "Port needs canPublishNow");
-        static_assert(sizeof((static_cast<Port*>(nullptr)->abort(), 0)) > 0, "Port needs abort");
-        static_assert(sizeof((static_cast<Port*>(nullptr)->disconnect(), 0)) > 0, "Port needs disconnect");
+        static_assert(sizeof(static_cast<bool>(std::declval<Port&>().canPublishNow(size_t(0)))) > 0, "Port needs canPublishNow");
+        static_assert(sizeof((std::declval<Port&>().abort(), 0)) > 0, "Port needs abort");
+        static_assert(sizeof((std::declval<Port&>().disconnect(), 0)) > 0, "Port needs disconnect");
     }
 
     // Steps 2-5 of the sequence. On failure the socket is closed and the pause starts.
