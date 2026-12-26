@@ -62,7 +62,7 @@ def main(argv: list[str] | None = None) -> int:
         # 2. With the example, changed to recognisable dummy values.
         example = (TEMPLATES / "platformio_override.ini.example").read_text(encoding="utf-8")
         override = example.replace("ota_password = ***", f"ota_password = {OTA}").replace(
-            "    -DMQTT_PORT=1883", f"    -DMQTT_PORT=1883\n    {EXTRA}")
+            "    '-DMQTT_PORT=1883'", f"    '-DMQTT_PORT=1883'\n    {EXTRA}")
         if OTA not in override or EXTRA not in override:
             problems.append("the override example no longer has the lines this check edits")
         (folder / "platformio_override.ini").write_text(override, encoding="utf-8")

@@ -17,7 +17,7 @@ build_flags =
     '-DWIFI_SSID="***"'
     '-DWIFI_PASSWORD="***"'
     '-DMQTT_HOST="***"'
-    -DMQTT_PORT=1883
+    '-DMQTT_PORT=1883'
     '-DMQTT_PASSWORD="***"'
 ; Optional (rule 10.5): a second network.
 ;    '-DWIFI_SSID_2="***"'
