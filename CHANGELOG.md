@@ -6,6 +6,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- Rule 3.5: the single main entity of a device is `<platform>.<device_id>`, without the key.
+
 ## [1.0.0] - 2026-12-26
 
 The first release. "Changed" lists what differs from the untagged versions projects were built on.

@@ -31,7 +31,7 @@ The main constraint of class B: nothing may lengthen the time awake.
 2. `<device_id>` is the same slug in snake_case: `air_quality_station`. It is used in the discovery topic, `ids`, `uniq_id` and `def_ent_id`.
 3. `<key>` in snake_case names the quantity, not the chip: `water_temperature`, not `ds18b20`.
 4. `uniq_id` = `<device_id>_<key>`, the component identifier in `cmps` = `<key>`. Both are frozen after a release and pinned by a test.
-5. `def_ent_id` = `<platform>.<device_id>_<key>`. It takes effect when the entity is first added, and again whenever a deleted registry entry is restored; while the entry exists it is ignored (EXPERIMENTS.md #e9). An override that keeps an old `entity_id` therefore stays in the firmware permanently.
+5. `def_ent_id` = `<platform>.<device_id>_<key>`. The single main entity of a device (`"name": null`, item 7) is `<platform>.<device_id>` instead, as Home Assistant itself would name it: `cover.smart_blinds`; define `HA_OID_<key>` as `, HAKIT_DEVICE_ID` and list the key in `migrated_object_ids`. It takes effect when the entity is first added, and again whenever a deleted registry entry is restored; while the entry exists it is ignored (EXPERIMENTS.md #e9). An override that keeps an old `entity_id` therefore stays in the firmware permanently.
 6. MQTT client id = `<slug>`. If there are several devices of one type, an instance suffix set in the local settings is appended to the slug and the device_id: `smart-blinds-bedroom`.
 7. The entity name does not repeat the device name. If the name of the device class fits (`temperature`), `name` is not set (verified for uptime: EXPERIMENTS.md #c4). `"name": null` is only for the single main entity of a device (a light, a blind).
 
