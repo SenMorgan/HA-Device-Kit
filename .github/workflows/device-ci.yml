@@ -97,6 +97,9 @@ jobs:
         ha: ${{ fromJSON(inputs.ha_versions) }}
     env:
       HA_VERSION: ${{ matrix.ha }}
+      # Home Assistant must be imported before any plugin imports httpx (respx does). Pytest loads plugins in
+      # directory order, which differs between machines, so this one is named to go first.
+      PYTEST_ADDOPTS: -p pytest_homeassistant
       CONTRACT_DIRS: ${{ inputs.contract_dirs }}
       CONTRACT_TESTS: ${{ inputs.contract_tests }}
     steps:

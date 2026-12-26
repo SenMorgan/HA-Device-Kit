@@ -55,6 +55,9 @@ jobs:
         ha: ["2026.12.2", "2026.12.3"]
     env:
       HA_VERSION: ${{ matrix.ha }}
+      # Home Assistant must be imported before any plugin imports httpx (respx does). Pytest loads plugins in
+      # directory order, which differs between machines, so this one is named to go first.
+      PYTEST_ADDOPTS: -p pytest_homeassistant
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

@@ -95,6 +95,8 @@ rebuild the image or mount the source over it.
 - `pip install pytest-homeassistant` alone is not a working environment; use
   `contract/install_ha.sh <version>` (constraints file plus integration requirements).
 - A pytest plugin must not import Home Assistant at import time.
+- `respx` imports `httpx`, and Home Assistant refuses to start after that. Plugins load in directory order,
+  so it fails on some machines only: `PYTEST_ADDOPTS="-p pytest_homeassistant"` (Dockerfile, both workflows).
 - The contract harness injects messages behind a mocked client: nothing about SUBSCRIBE timing can
   be tested there. That is what the testbed probe is for (EXPERIMENTS b4).
 - Home Assistant applies `def_ent_id` again whenever a deleted registry entry is restored: the

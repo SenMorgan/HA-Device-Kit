@@ -14,4 +14,8 @@ COPY pyproject.toml /opt/hakit-contract/
 COPY hakit_contract /opt/hakit-contract/hakit_contract
 RUN pip install --no-deps /opt/hakit-contract && pip check
 
+# Home Assistant must be imported before any plugin imports httpx (respx does). Pytest loads plugins in
+# directory order, which differs between machines, so this one is named to go first.
+ENV PYTEST_ADDOPTS="-p pytest_homeassistant"
+
 WORKDIR /work
