@@ -102,21 +102,20 @@ async def test_b4_discovery_then_state_without_waiting(dev):
 
 
 async def test_b4b_first_discovery_then_state_without_waiting(ha_device_factory):
-    """The very first discovery and a state document in one burst.
+    """The very first discovery and a state document in one burst: the state may be lost.
 
-    In this harness the value is taken, because messages are injected behind the broker.
-    What a real broker does is NOT settled here: Home Assistant asks the broker for the state
-    topic only after it has processed the discovery (and it debounces SUBSCRIBE), so a QoS 0,
-    non-retained state sent right after the FIRST discovery may never be delivered. That is a
-    risk read from the code, not an observation: the mocked client never acknowledges a
-    SUBSCRIBE, so nothing about subscriptions can be asserted here. It is to be settled against
-    a real Mosquitto in the Docker testbed.
+    Home Assistant listens to the state topic only after it has set up the entity, so whether the
+    first state is taken depends on timing, in this harness too (seen both ways on GitHub's
+    runners). What is certain: a state sent after the entity exists is taken. How long a device has
+    to wait was measured against a real Mosquitto (docs/EXPERIMENTS.md, b4).
     """
     dev = await ha_device_factory(TOPIC, dumps(BASE_B), discover=False)
     dev.publish_nowait(TOPIC, dumps(BASE_B))
     dev.publish_nowait(STATE_TOPIC, sample(awake_ms=900))
     await dev.hass.async_block_till_done()
-    assert dev.state(TEMP) == "22.4"
+    assert dev.state(TEMP) in ("22.4", "unavailable")
+    await dev.publish(STATE_TOPIC, sample(awake_ms=900, temperature=23.5))
+    assert dev.state(TEMP) == "23.5"
 
 
 async def test_b5_class_b_sw_bump_then_state_in_one_wake_up(ha_device_factory):

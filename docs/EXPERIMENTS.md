@@ -87,9 +87,9 @@ File: `contract/experiments/test_exp_b_expiry_reset.py`.
   (`test_b2`, `test_b2b`).
 - A changed discovery and the state document delivered back to back, with no pause: the new
   value is taken, for class M and class B (`test_b4`, `test_b5`).
-- The very first discovery of a device followed by a state (`test_b4b`): in the harness the
-  value is taken, but the harness injects messages behind the broker and its mocked client
-  never acknowledges a SUBSCRIBE, so this says nothing about a real broker.
+- The very first discovery of a device followed by a state (`test_b4b`): the value may be
+  lost, depending on timing, in the harness too. The harness injects messages behind the broker and
+  its mocked client never acknowledges a SUBSCRIBE, so it cannot say how long a device has to wait.
 - **The same against a real broker** (`testbed/probes/mosquitto_probe.py`, Home Assistant
   2026.12.3 and eclipse-mosquitto 2.0.23 in the Docker testbed). A synthetic device publishes
   the discovery of a device Home Assistant has never seen (retained, QoS 0), for class M also
