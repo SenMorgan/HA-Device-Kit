@@ -1,6 +1,6 @@
 #pragma once
 
-// ha-device-kit: umbrella include for the pure headers (no board header, host-compatible).
+// HA-Device-Kit: umbrella include for the pure headers (no board header, host-compatible).
 // ESP glue lives in <hakit/esp/platform.h>, test fakes in <hakit/testing/...>.
 
 #include "hakit/version.h"

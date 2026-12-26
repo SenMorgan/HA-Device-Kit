@@ -12,4 +12,4 @@
 #endif
 #define HAKIT_DEVICE_CLASS  'M'
 #define HAKIT_FW_VERSION    "1.0.0"
-#define HAKIT_REPO_URL      "https://github.com/SenMorgan/ha-device-kit"
+#define HAKIT_REPO_URL      "https://github.com/SenMorgan/HA-Device-Kit"

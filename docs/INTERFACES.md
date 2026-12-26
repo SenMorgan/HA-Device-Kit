@@ -1,4 +1,4 @@
-# Interfaces of ha-device-kit 1.0.0
+# Interfaces of HA-Device-Kit 1.0.0
 
 The complete public interface, signatures only. A project that adopts the kit reads this file,
 `docs/RULES.md` and `docs/MIGRATION-CHECKLIST.md`; the headers carry the full comments.
@@ -10,9 +10,9 @@ Pin, in three places of a project, always the same tag:
 
 | Where | What |
 |---|---|
-| `platformio.ini` | `lib_deps = https://github.com/SenMorgan/ha-device-kit.git#v1.0.0` |
-| `.github/workflows/ci.yml` | `uses: SenMorgan/ha-device-kit/.github/workflows/device-ci.yml@v1.0.0` |
-| local contract image | `docker build -t hakit-contract:1.0.0 "https://github.com/SenMorgan/ha-device-kit.git#v1.0.0:contract"` |
+| `platformio.ini` | `lib_deps = https://github.com/SenMorgan/HA-Device-Kit.git#v1.0.0` |
+| `.github/workflows/ci.yml` | `uses: SenMorgan/HA-Device-Kit/.github/workflows/device-ci.yml@v1.0.0` |
+| local contract image | `docker build -t hakit-contract:1.0.0 "https://github.com/SenMorgan/HA-Device-Kit.git#v1.0.0:contract"` |
 
 Minimum Home Assistant: 2026.12.2. Tested: 2026.12.2 and 2026.12.3.
 

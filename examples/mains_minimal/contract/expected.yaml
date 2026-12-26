@@ -5,7 +5,7 @@ device_class: M
 slug: mains-minimal
 device_id: mains_minimal
 expire_after: 900
-device: {name: Mains Minimal, manufacturer: ha-device-kit, model: Example board}
+device: {name: Mains Minimal, manufacturer: HA-Device-Kit, model: Example board}
 migrated_object_ids: {}
 entities:
   sensor.mains_minimal_rssi:

@@ -137,7 +137,7 @@ def test_the_kit_itself_is_clean():
 def make_kit(root: Path, library: str, header: str, package: str) -> None:
     (root / "src" / "hakit").mkdir(parents=True)
     (root / "contract").mkdir()
-    (root / "library.json").write_text(f'{{"name": "ha-device-kit", "version": "{library}"}}', encoding="utf-8")
+    (root / "library.json").write_text(f'{{"name": "HA-Device-Kit", "version": "{library}"}}', encoding="utf-8")
     (root / "src" / "hakit" / "version.h").write_text(f'#pragma once\n#define HAKIT_VERSION "{header}"\n', encoding="utf-8")
     (root / "contract" / "pyproject.toml").write_text(f'[project]\nname = "hakit-contract"\nversion = "{package}"\n',
                                                      encoding="utf-8")

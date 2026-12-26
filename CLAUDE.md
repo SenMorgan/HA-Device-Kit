@@ -1,4 +1,4 @@
-# ha-device-kit
+# HA-Device-Kit
 
 Shared rules, firmware library, test fakes, contract-test harness, CI and templates for a small
 fleet of home-made Home Assistant devices (MQTT device discovery). Public repository: no

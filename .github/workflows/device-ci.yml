@@ -1,8 +1,8 @@
-# Reusable workflow for a device project that uses ha-device-kit. In the project:
+# Reusable workflow for a device project that uses HA-Device-Kit. In the project:
 #
 #   jobs:
 #     device:
-#       uses: SenMorgan/ha-device-kit/.github/workflows/device-ci.yml@v1.0.0
+#       uses: SenMorgan/HA-Device-Kit/.github/workflows/device-ci.yml@v1.0.0
 #       with:
 #         firmware_envs: d1_mini
 #
@@ -36,7 +36,7 @@ on:
         type: string
         default: ""
       kit_ref:
-        description: Tag of ha-device-kit for the contract harness and the checks. Keep it equal to the tag after "@" in "uses".
+        description: Tag of HA-Device-Kit for the contract harness and the checks. Keep it equal to the tag after "@" in "uses".
         type: string
         default: v1.0.0
       ha_versions:
@@ -106,14 +106,14 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-          repository: SenMorgan/ha-device-kit
+          repository: SenMorgan/HA-Device-Kit
           ref: ${{ inputs.kit_ref }}
-          path: .ha-device-kit
+          path: .HA-Device-Kit
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.14"
-      - run: sh .ha-device-kit/contract/install_ha.sh "$HA_VERSION"
-      - run: pip install --no-deps ./.ha-device-kit/contract && pip check
+      - run: sh .HA-Device-Kit/contract/install_ha.sh "$HA_VERSION"
+      - run: pip install --no-deps ./.HA-Device-Kit/contract && pip check
       - name: Lint (rules of docs/RULES.md)
         # The list is split on spaces on purpose.
         run: |
@@ -136,14 +136,14 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-          repository: SenMorgan/ha-device-kit
+          repository: SenMorgan/HA-Device-Kit
           ref: ${{ inputs.kit_ref }}
-          path: .ha-device-kit
+          path: .HA-Device-Kit
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.13"
       - name: No credentials in tracked files
-        run: python .ha-device-kit/tools/check_secrets.py .
+        run: python .HA-Device-Kit/tools/check_secrets.py .
       - name: The tag equals the firmware version
         if: startsWith(github.ref, 'refs/tags/v')
-        run: python .ha-device-kit/tools/check_version.py --tag "$GITHUB_REF" --define "$VERSION_DEFINE" --file "$VERSION_FILE"
+        run: python .HA-Device-Kit/tools/check_version.py --tag "$GITHUB_REF" --define "$VERSION_DEFINE" --file "$VERSION_FILE"

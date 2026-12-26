@@ -10,7 +10,7 @@
 
 HAKIT_CHECK_IDS();
 HAKIT_DISCOVERY(kDiscoveryPayload,
-    HA_BEGIN("Mains Minimal", "ha-device-kit", "Example board", "rev1")
+    HA_BEGIN("Mains Minimal", "HA-Device-Kit", "Example board", "rev1")
     HA_SENSOR(temperature, HA_MEASUREMENT("temperature", "°C", 1))
     HA_SWITCH(relay, HA_NAME("Relay"))
     HA_END);

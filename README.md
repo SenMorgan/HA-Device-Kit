@@ -1,4 +1,4 @@
-# ha-device-kit
+# HA-Device-Kit
 
 Shared rules, firmware code, test fakes, contract tests, CI and templates for home-made Home
 Assistant devices (PlatformIO, MQTT device discovery). Home Assistant 2026.12.2 or newer.
@@ -21,7 +21,7 @@ Assistant devices (PlatformIO, MQTT device discovery). Home Assistant 2026.12.2 
    `templates/contract/`. The library line is
 
    ```ini
-   lib_deps = https://github.com/SenMorgan/ha-device-kit.git#v1.0.0
+   lib_deps = https://github.com/SenMorgan/HA-Device-Kit.git#v1.0.0
    ```
 
    Pin an exact tag; move to a newer one only in the project's own next release.
