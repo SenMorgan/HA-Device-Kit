@@ -18,7 +18,8 @@ Assistant devices (PlatformIO, MQTT device discovery). Home Assistant 2026.12.2 
    `HA_OID_`, old topics and the rehearsal.
 2. Copy `templates/platformio.ini`, `templates/platformio_override.ini.example`,
    `templates/gitignore` (as `.gitignore`), `templates/ci.yml` (as `.github/workflows/ci.yml`) and
-   `templates/contract/`. The library line is
+   `templates/contract/`. `templates/README.template.md` becomes the project's `README.md`
+   (rule 11.8). The library line is
 
    ```ini
    lib_deps = https://github.com/SenMorgan/HA-Device-Kit.git#v1.0.0

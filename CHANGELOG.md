@@ -6,8 +6,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Rule 11.8 and `templates/README.template.md`: a short README of the same shape in every project, the
+  details in `docs/`.
+- Rule 11.7: Claude works with the `superpowers` plugin.
+
 ### Changed
 
+- The checklist of hardware tests (layer 4) is in `docs/development.md`, no longer in the README.
 - Rule 3.5: the single main entity of a device is `<platform>.<device_id>`, without the key.
 
 ## [1.0.0] - 2026-12-26

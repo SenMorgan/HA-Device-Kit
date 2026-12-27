@@ -8,6 +8,9 @@ Read in this order: `docs/RULES.md` (the rule set, "rule N.M"), `docs/INTERFACES
 public name), `docs/EXPERIMENTS.md` (what Home Assistant really does and how it was proven),
 `docs/MIGRATION-CHECKLIST.md` (how a device adopts the kit).
 
+Work with the `superpowers` plugin, here and in every project on the kit (rule 11.7): invoke the skill that
+fits before starting. The owner's instructions and the rules in this repository come before the plugin.
+
 ## Layout
 
 | Path | What |

@@ -50,7 +50,8 @@ names to `docs/INTERFACES.md`.
 - [ ] `contract/` folder: `expected.yaml`, `test_contract.py`, `pytest.ini`; the lint is clean or
       every exception has a waiver with a reason.
 - [ ] `.github/workflows/ci.yml` from `templates/ci.yml`.
-- [ ] README with the entity and topic table and the layer-4 list; version 2.0.0; a
+- [ ] README from `templates/README.template.md`, with the entity table; topics and the layer-4 list in
+      `docs/` (rule 11.8); version 2.0.0; a
       "Contract / migration" section in `CHANGELOG.md`.
 
 ## 3. Home Assistant switch-over

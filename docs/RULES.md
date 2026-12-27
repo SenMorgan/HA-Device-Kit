@@ -136,12 +136,23 @@ The main constraint of class B: nothing may lengthen the time awake.
 | 1 | pure logic | `pio test -e native` |
 | 2 | the whole firmware on fakes: clock, broker, flash, power loss | `pio test -e native` |
 | 3 | contract: a real Home Assistant accepts the discovery and the states, the entities get the expected ids and values | pytest with Home Assistant core, CI |
-| 4 | hardware: OTA, sensor failure, broker stop, Home Assistant restart | a checklist in the README |
+| 4 | hardware: OTA, sensor failure, broker stop, Home Assistant restart | a checklist in `docs/development.md` |
 
 4. There are no ESP8266 simulators, so layer 2 takes the place of simulating the chip itself.
 5. CI on GitHub Actions runs layers 1–3.
 6. In every project: a README, `CLAUDE.md`, conventional commits, annotated tags `vX.Y.Z`. A change of the contract with Home Assistant is a major version.
-7. Work on a project starts with `CLAUDE.md`: if it does not exist, it is written first, before any change to the code. The agent also reads the saved Claude memory of that project, if there is one.
+7. Work on a project starts with `CLAUDE.md`: if it does not exist, it is written first, before any change to the code. The agent also reads the saved Claude memory of that project, if there is one. Claude works with the `superpowers` plugin: brainstorming before a new feature, a plan for work of several steps, a failing test before a change of behaviour, the cause before a fix, a check before saying "done". The owner's instructions, these rules and the `CLAUDE.md` of the project come before the plugin. Without the plugin the same steps are done by hand.
+8. The README is short, about one screen or two, and follows `templates/README.template.md`: what the device is, what it can do, how to start it, its entities, its known issues. The picture, the known issues, the credits and the entities are optional: a section with nothing to say is left out. Everything longer is in `docs/`, and nothing is written in two places:
+
+| Page | Content |
+|---|---|
+| `docs/hardware.md` | wiring, parts, photos, how the hardware works |
+| `docs/settings.md` | every build-time setting, WiFi, updates, recovery, flash wear |
+| `docs/home-assistant.md` | topics, payloads, availability, automations, upgrading from older versions |
+| `docs/troubleshooting.md` | symptoms and what to do, known issues in detail |
+| `docs/development.md` | tests, code layout, the checklist of layer 4 |
+
+   A page a project does not need is left out; a large subject may get a page of its own. A danger to people or hardware is always in the README itself, before the step it belongs to.
 
 ## 12. Migration
 
